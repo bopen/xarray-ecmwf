@@ -1,6 +1,8 @@
 import hashlib
 import json
+import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -8,7 +10,11 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from xarray_ecmwf.client_cdsapi import CdsapiRequestChunker, CdsapiRequestClient
+from xarray_ecmwf.client_cdsapi import (
+    CdsapiRequestChunker,
+    CdsapiRequestClient,
+    job_timings,
+)
 
 # CDS can return fewer time steps than requested for the first request of a
 # dataset: ERA5-Land hourly has no 1950-01-01 00:00. xarray-ecmwf must return
@@ -48,6 +54,29 @@ class MissingFirstStepClient:
         assert target is not None
         Path(target).write_text(json.dumps(result))
         return target
+
+
+JOB_JSON = {
+    "created": "2024-01-01T12:00:00",
+    "started": "2024-01-01T12:00:30",
+    "finished": "2024-01-01T12:01:15",
+}
+
+
+class FakeDatastoreClient:
+    request: dict[str, Any] = {}
+
+    def __init__(self, **_kwargs: Any) -> None:
+        pass
+
+    def submit(self, dataset: str, request: dict[str, Any]) -> Any:
+        FakeDatastoreClient.request = request
+        results = SimpleNamespace(
+            location="https://example.com/data.grib", download=lambda target: target
+        )
+        return SimpleNamespace(
+            request_id="job-id", json=JOB_JSON, get_results=lambda: results
+        )
 
 
 def as_list(value: str | list[str]) -> list[str]:
@@ -151,31 +180,52 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
 def test_submit_adds_grib_format_only_when_unset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakeDatastoreClient:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        def submit_and_wait_on_results(
-            self, dataset: str, request: dict[str, Any]
-        ) -> Any:
-            captured["request"] = request
-            return request
-
     monkeypatch.setattr(
-        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client",
-        FakeDatastoreClient,
+        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
     )
     client = CdsapiRequestClient()
 
     client.submit_and_wait_on_result({"dataset": "dummy", "variable": ["x"]})
-    assert captured["request"]["format"] == "grib"
+    assert FakeDatastoreClient.request["format"] == "grib"
 
     client.submit_and_wait_on_result(
         {"dataset": "dummy", "variable": ["x"], "format": "netcdf"}
     )
-    assert captured["request"]["format"] == "netcdf"
+    assert FakeDatastoreClient.request["format"] == "netcdf"
+
+
+def test_submit_logs_timings_and_keeps_download(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(
+        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
+    )
+    client = CdsapiRequestClient()
+
+    with caplog.at_level(logging.INFO, logger="xarray_ecmwf.client_cdsapi"):
+        result = client.submit_and_wait_on_result({"dataset": "dummy"})
+
+    assert (
+        "CDS request job-id served from a CDS job, timings: {'queue_seconds': 30.0"
+        in caplog.text
+    )
+    assert client.get_filename(result) == "data.grib"
+    assert client.download(result, "target.grib") == "target.grib"
+
+
+def test_job_timings() -> None:
+    # created 12:00:00, started 12:00:30, finished 12:01:15, noticed after 100 s
+    assert job_timings(JOB_JSON, wall_seconds=100) == {
+        "queue_seconds": 30,
+        "processing_seconds": 45,
+        "polling_lag_seconds": 25,
+    }
+    # results served from the CDS cache have no started/finished
+    assert job_timings({"created": "2024-01-01T12:00:00"}, wall_seconds=2) == {
+        "queue_seconds": 0,
+        "processing_seconds": 0,
+        "polling_lag_seconds": 2,
+    }
 
 
 def test_ensure_dimensions_values_order_realigns_descending_pressure() -> None:
