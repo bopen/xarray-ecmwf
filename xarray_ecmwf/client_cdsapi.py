@@ -21,15 +21,19 @@ DIMS_ORDER = (
     "values",
 )
 
+# bounded retry on transient HTTP errors: about maximum_tries * retry_after
+#   seconds (3 h) per HTTP call before the request fails
+CLIENT_KWARGS_DEFAULTS = {"maximum_tries": 90, "retry_after": 120}
+
 
 @attrs.define
 class CdsapiRequestClient:
-    client_kwargs: dict[str, Any] = {"maximum_tries": 1}
+    client_kwargs: dict[str, Any] = {}
 
     def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
         request = request.copy()
         dataset = request.pop("dataset")
-        client = ecmwf.datastores.Client(**self.client_kwargs)
+        client = ecmwf.datastores.Client(**CLIENT_KWARGS_DEFAULTS | self.client_kwargs)
         # CDS daily-statistics datasets only serve NetCDF; keep legacy GRIB
         # default only when the request does not already pick a format.
         if "format" not in request and "data_format" not in request:

@@ -84,6 +84,29 @@ xarray-ecmwf keeps two kinds of files in its cache folder:
 
 A data file is never changed once saved: `abc.grib` is a link to the current file, e.g. `abc-1a2b3c4d.grib`, and `refresh` points it to a new one. To delete a data file by hand, delete the file the link points to, e.g. `abc-1a2b3c4d.grib`: the next read downloads it again and fixes the link.
 
+## Client options
+
+`client_kwargs` is passed to the client of the data provider. For the CDS and ADS client, [ecmwf-datastores-client](https://github.com/ecmwf/ecmwf-datastores-client), the keys you pass are merged with these defaults, so a default applies unless you set that same key:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `maximum_tries` | `90` | tries of each HTTP call on a transient error: HTTP 500, 502, 503, 504, 429, 408, connection error, read timeout |
+| `retry_after` | `120` | seconds to wait between two tries |
+
+Every status poll and every download is an HTTP call, so each call can retry for up to `maximum_tries × retry_after` seconds, about 3 hours with the defaults, before the request fails. To wait out longer outages, raise `maximum_tries`:
+
+```python
+>>> ds = xr.open_dataset(
+...     request,
+...     engine="ecmwf",
+...     client_kwargs={
+...         "url": "https://cds.climate.copernicus.eu/api",
+...         "maximum_tries": 500,
+...     },
+... )  # doctest: +SKIP
+
+```
+
 ## `force_end_date`
 
 Pass `force_end_date` in `request_chunker_kwargs`. The keyword uses underscores.
