@@ -24,18 +24,24 @@ DIMS_ORDER = (
 )
 
 
+def served_from_cache(job_json: dict[str, Any]) -> bool:
+    # a job served from the CDS cache has no started/finished
+    return not job_json.get("finished")
+
+
 def job_timings(job_json: dict[str, Any], wall_seconds: float) -> dict[str, float]:
     """Seconds a CDS job spent queued, processing and waiting to be polled.
 
-    A result served from the CDS cache has no started/finished: its job does no
-    work, so it counts as started and finished when created (zero queue/processing).
+    A job served from the CDS cache does no work, so it counts as started and
+    finished when created (zero queue/processing).
     """
-    # server timestamps only, so client clock skew does not matter
+    # job phases from server timestamps, so the client clock does not matter
     created = string_to_datetime(job_json["created"])
-    started, finished = (
-        string_to_datetime(job_json[key]) if job_json.get(key) else created
-        for key in ("started", "finished")
-    )
+    if served_from_cache(job_json):
+        started = finished = created
+    else:
+        started = string_to_datetime(job_json["started"])
+        finished = string_to_datetime(job_json["finished"])
     return {
         "queue_seconds": (started - created).total_seconds(),
         "processing_seconds": (finished - started).total_seconds(),
@@ -44,15 +50,20 @@ def job_timings(job_json: dict[str, Any], wall_seconds: float) -> dict[str, floa
 
 
 def log_job_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> None:
+    # the timings cost a GET: skip it when nobody reads the log line
+    if not LOGGER.isEnabledFor(logging.INFO):
+        return
     # one GET for all timestamps (each Remote property makes its own); timings
     # are diagnostics only, so failing to read them must not fail the download
     try:
         job_json = remote.json
         timings = job_timings(job_json, wall_seconds)
     except Exception:
-        LOGGER.warning("cannot read CDS request %s timings", remote.request_id)
+        LOGGER.warning(
+            "cannot read CDS request %s timings", remote.request_id, exc_info=True
+        )
         return
-    source = "the CDS cache" if not job_json.get("finished") else "a CDS job"
+    source = "the CDS cache" if served_from_cache(job_json) else "a CDS job"
     LOGGER.info(
         "CDS request %s served from %s, timings: %s", remote.request_id, source, timings
     )
