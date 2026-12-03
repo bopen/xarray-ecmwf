@@ -1,11 +1,13 @@
 import bisect
 import logging
+import time
 from typing import Any
 
 import attrs
 import ecmwf.datastores
 import numpy as np
 import xarray as xr
+from ecmwf.datastores.utils import string_to_datetime
 
 from . import client_common
 
@@ -22,6 +24,51 @@ DIMS_ORDER = (
 )
 
 
+def served_from_cache(job_json: dict[str, Any]) -> bool:
+    # a job served from the CDS cache has no started/finished
+    return not job_json.get("finished")
+
+
+def job_timings(job_json: dict[str, Any], wall_seconds: float) -> dict[str, float]:
+    """Seconds a CDS job spent queued, processing and waiting to be polled.
+
+    A job served from the CDS cache does no work, so it counts as started and
+    finished when created (zero queue/processing).
+    """
+    # job phases from server timestamps, so the client clock does not matter
+    created = string_to_datetime(job_json["created"])
+    if served_from_cache(job_json):
+        started = finished = created
+    else:
+        started = string_to_datetime(job_json["started"])
+        finished = string_to_datetime(job_json["finished"])
+    return {
+        "queue_seconds": (started - created).total_seconds(),
+        "processing_seconds": (finished - started).total_seconds(),
+        "polling_lag_seconds": wall_seconds - (finished - created).total_seconds(),
+    }
+
+
+def log_job_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> None:
+    # the timings cost a GET: skip it when nobody reads the log line
+    if not LOGGER.isEnabledFor(logging.INFO):
+        return
+    # one GET for all timestamps (each Remote property makes its own); timings
+    # are diagnostics only, so failing to read them must not fail the download
+    try:
+        job_json = remote.json
+        timings = job_timings(job_json, wall_seconds)
+    except Exception:
+        LOGGER.warning(
+            "cannot read CDS request %s timings", remote.request_id, exc_info=True
+        )
+        return
+    source = "the CDS cache" if served_from_cache(job_json) else "a CDS job"
+    LOGGER.info(
+        "CDS request %s served from %s, timings: %s", remote.request_id, source, timings
+    )
+
+
 @attrs.define
 class CdsapiRequestClient:
     client_kwargs: dict[str, Any] = {"maximum_tries": 1}
@@ -34,7 +81,11 @@ class CdsapiRequestClient:
         # default only when the request does not already pick a format.
         if "format" not in request and "data_format" not in request:
             request = request | {"format": "grib"}
-        return client.submit_and_wait_on_results(dataset, request)
+        start = time.perf_counter()
+        remote = client.submit(dataset, request)
+        results = remote.get_results()
+        log_job_timings(remote, time.perf_counter() - start)
+        return results
 
     def get_filename(self, result: Any) -> str:
         return result.location.split("/")[-1]  # type: ignore
