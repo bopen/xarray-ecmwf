@@ -1,5 +1,7 @@
 import bisect
+import json
 import logging
+import threading
 from typing import Any
 
 import attrs
@@ -22,11 +24,18 @@ DIMS_ORDER = (
 )
 
 
+# request -> request_id of the CDS jobs prefetched by this process and not used yet
+PREFETCHED: dict[str, str] = {}
+PREFETCHED_LOCK = threading.Lock()
+
+
 @attrs.define
 class CdsapiRequestClient:
     client_kwargs: dict[str, Any] = {"maximum_tries": 1}
 
-    def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
+    def prepare(
+        self, request: dict[str, Any]
+    ) -> tuple[ecmwf.datastores.Client, str, dict[str, Any], str]:
         request = request.copy()
         dataset = request.pop("dataset")
         client = ecmwf.datastores.Client(**self.client_kwargs)
@@ -34,7 +43,34 @@ class CdsapiRequestClient:
         # default only when the request does not already pick a format.
         if "format" not in request and "data_format" not in request:
             request = request | {"format": "grib"}
-        return client.submit_and_wait_on_results(dataset, request)
+        key = json.dumps([dataset, request], sort_keys=True, default=str)
+        return client, dataset, request, key
+
+    def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
+        client, dataset, request, key = self.prepare(request)
+        with PREFETCHED_LOCK:
+            request_id = PREFETCHED.pop(key, None)
+        if request_id is None:
+            return client.submit_and_wait_on_results(dataset, request)
+        LOGGER.info("using prefetched CDS request %s", request_id)
+        return client.get_results(request_id)
+
+    def prefetch(self, request: dict[str, Any]) -> None:
+        # submits the request without waiting: a later submit_and_wait_on_result of
+        #   the same request in this process waits on this CDS job instead of a new one
+        client, dataset, request, key = self.prepare(request)
+        with PREFETCHED_LOCK:
+            if key in PREFETCHED:
+                return
+        try:
+            request_id = client.submit(dataset, request).request_id
+        except Exception:
+            # the current chunk doesn't need it: its own submit will try again
+            LOGGER.warning("failed to prefetch %s", request, exc_info=True)
+            return
+        with PREFETCHED_LOCK:
+            PREFETCHED[key] = request_id
+        LOGGER.info("prefetched CDS request %s", request_id)
 
     def get_filename(self, result: Any) -> str:
         return result.location.split("/")[-1]  # type: ignore
@@ -66,6 +102,8 @@ class CdsapiRequestChunker:
     time_dim: str = "time"
     time_sep: str = "/"
     force_end_date: str | None = None
+    # once a chunk's request is ready, submit the next one along time_dim
+    prefetch: bool = False
 
     def get_request_dimensions(self) -> dict[str, list[Any]]:
         request_dimensions: dict[str, list[Any]] = {}
@@ -220,6 +258,18 @@ class CdsapiRequestChunker:
             request.update(**chunks[0][1])
         return request
 
+    def next_chunk_request(self, indices: dict[str, int]) -> dict[str, Any] | None:
+        # the request of the chunk after `indices` along time_dim, None at the end
+        next_indices = indices | {self.time_dim: indices.get(self.time_dim, -1) + 1}
+        if next_indices[self.time_dim] >= len(
+            self.chunk_requests.get(self.time_dim, [])
+        ):
+            return None
+        chunk_requests: dict[str, Any] = {}
+        for dim, index in next_indices.items():
+            chunk_requests.update(**self.chunk_requests[dim][index][1])
+        return self.build_requests(chunk_requests)
+
     def get_chunk_requests(
         self,
         key: tuple[int | slice, ...],
@@ -309,7 +359,10 @@ class CdsapiRequestChunker:
         dataset_cacher: client_common.DatasetCacherProtocol,
     ) -> np.typing.ArrayLike:
         field_request, selection, indices = self.get_chunk_requests(key)
-        with dataset_cacher.open_data_file_and_clean(field_request) as ds:
+        next_request = self.next_chunk_request(indices) if self.prefetch else None
+        with dataset_cacher.open_data_file_and_clean(
+            field_request, next_request=next_request
+        ) as ds:
             da = list(ds.data_vars.values())[0]
             da = self.ensure_dims_order(da)
             da = self.add_missing_dims_from_schema(da)

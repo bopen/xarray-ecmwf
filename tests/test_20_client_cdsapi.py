@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 
+from xarray_ecmwf import client_cdsapi
 from xarray_ecmwf.client_cdsapi import CdsapiRequestChunker, CdsapiRequestClient
 
 # CDS can return fewer time steps than requested for the first request of a
@@ -220,3 +221,99 @@ def test_experiment_chunks_request_one_experiment_each(tmp_path: Path) -> None:
     # the client downloads each request as JSON: each names a single experiment
     requests = [json.loads(path.read_text()) for path in tmp_path.glob("*.json")]
     assert {len(request["experiment"]) for request in requests} == {1}
+
+
+class FakePrefetchDatastoreClient:
+    submitted: list[dict[str, Any]] = []
+
+    def __init__(self, **_kwargs: Any) -> None:
+        pass
+
+    def submit(self, dataset: str, request: dict[str, Any]) -> Any:
+        self.submitted.append(request)
+        return type("Remote", (), {"request_id": f"id-{len(self.submitted)}"})
+
+    def get_results(self, request_id: str) -> Any:
+        return request_id
+
+    def submit_and_wait_on_results(self, dataset: str, request: dict[str, Any]) -> Any:
+        return "new job"
+
+
+@pytest.fixture
+def prefetch_client(monkeypatch: pytest.MonkeyPatch) -> CdsapiRequestClient:
+    monkeypatch.setattr(client_cdsapi, "PREFETCHED", {})
+    monkeypatch.setattr(FakePrefetchDatastoreClient, "submitted", [])
+    monkeypatch.setattr(
+        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client",
+        FakePrefetchDatastoreClient,
+    )
+    return CdsapiRequestClient()
+
+
+def test_prefetched_request_is_waited_on_once(
+    prefetch_client: CdsapiRequestClient,
+) -> None:
+    request = {"dataset": "dummy", "variable": ["x"]}
+
+    prefetch_client.prefetch(request)
+    prefetch_client.prefetch(request)  # already prefetched: not submitted again
+
+    assert len(FakePrefetchDatastoreClient.submitted) == 1
+    assert prefetch_client.submit_and_wait_on_result(request) == "id-1"
+    # used up: the next one is a new job
+    assert prefetch_client.submit_and_wait_on_result(request) == "new job"
+
+
+def test_failed_prefetch_is_ignored(
+    prefetch_client: CdsapiRequestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: Any) -> Any:
+        raise RuntimeError("CDS is down")
+
+    monkeypatch.setattr(FakePrefetchDatastoreClient, "submit", fail)
+    request = {"dataset": "dummy", "variable": ["x"]}
+
+    prefetch_client.prefetch(request)
+
+    assert prefetch_client.submit_and_wait_on_result(request) == "new job"
+
+
+# as MissingFirstStepClient, recording the prefetched and the waited on requests
+class RecordingClient(MissingFirstStepClient):
+    prefetched: list[dict[str, Any]] = []
+    waited: list[dict[str, Any]] = []
+
+    def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
+        self.waited.append(request)
+        return request
+
+    def prefetch(self, request: dict[str, Any]) -> None:
+        self.prefetched.append(request)
+
+
+@pytest.mark.parametrize("prefetch", [True, False])
+def test_reading_a_chunk_prefetches_the_next_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefetch: bool
+) -> None:
+    monkeypatch.setattr(RecordingClient, "prefetched", [])
+    monkeypatch.setattr(RecordingClient, "waited", [])
+    ds = xr.open_dataset(
+        DATE_REQUEST,  # type: ignore
+        engine="ecmwf",
+        request_chunks={"day": 2},
+        request_chunker_kwargs={"prefetch": prefetch},
+        request_client_class=RecordingClient,
+        open_dataset=open_missing_first_step,
+        cache_kwargs={"cache_folder": str(tmp_path)},
+        chunks={},
+    )
+    da = ds["dummy"].isel(latitude=0, longitude=0)
+    second_chunk_request = DATE_REQUEST | {"date": "1950-01-03/1950-01-04"}
+
+    da.isel(time=slice(0, 6)).values  # first of two chunks
+    assert RecordingClient.prefetched == [second_chunk_request] * prefetch
+
+    da.isel(time=slice(6, 12)).values  # the last chunk has no next one
+    assert RecordingClient.waited[-1] == second_chunk_request
+    assert len(RecordingClient.prefetched) == prefetch
