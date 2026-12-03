@@ -445,3 +445,44 @@ def test_data_files_keep_reads_share_the_cached_file(tmp_path: Path) -> None:
     client = SlowClient({})
     paths = read_concurrently(tmp_path, "keep", client, [REQUEST] * 4)
     assert set(paths) == {os.path.realpath(tmp_path / "request.grib")}
+
+
+# open_dataset always passes client_kwargs, {} by default: the CDS client still
+#   gets its retry defaults
+def test_open_dataset_without_client_kwargs_uses_the_cds_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client_kwargs: list[dict[str, Any]] = []
+
+    class FakeResult:
+        location = "https://dummy/request.grib"
+
+        def download(self, target: str | None = None) -> str:
+            assert target is not None
+            Path(target).write_text("dummy")
+            return target
+
+    class FakeDatastoreClient:
+        def __init__(self, **kwargs: Any) -> None:
+            client_kwargs.append(kwargs)
+
+        def submit_and_wait_on_results(
+            self, dataset: str, request: dict[str, Any]
+        ) -> Any:
+            return FakeResult()
+
+    monkeypatch.setattr(
+        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
+    )
+
+    xr.open_dataset(
+        REQUEST,  # type: ignore
+        engine="ecmwf",
+        cache_kwargs={"cache_folder": str(tmp_path)},
+        open_dataset=open_dummy,
+    )
+
+    assert client_kwargs
+    assert all(
+        kwargs == {"maximum_tries": 90, "retry_after": 120} for kwargs in client_kwargs
+    )
