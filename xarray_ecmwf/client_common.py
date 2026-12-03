@@ -21,7 +21,7 @@ class RequestClientProtocol(Protocol):
 
 class DatasetCacherProtocol(Protocol):
     def open_data_file_and_clean(
-        self, request: dict[str, Any]
+        self, request: dict[str, Any], *, next_request: dict[str, Any] | None = None
     ) -> ContextManager[xr.Dataset]: ...
 
     def cached_empty_dataset(

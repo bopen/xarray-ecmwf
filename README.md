@@ -103,6 +103,10 @@ The option applies to requests that contain `year`. A request that uses `date` i
 
 The CDS request for a year still carries the original `month` list. The coordinate ends at the last timestamp that is not after `force_end_date`.
 
+## `prefetch`
+
+Pass `prefetch: true` in `request_chunker_kwargs` (CDS client only). Once the request of a chunk is ready, the request of the next chunk along `time_dim` is submitted without waiting, so the CDS works on it while the current chunk is downloaded and read. A later read of that chunk in the same process waits on the prefetched job instead of submitting a new one. A read in another process submits its own request as usual.
+
 ## License
 
 ```

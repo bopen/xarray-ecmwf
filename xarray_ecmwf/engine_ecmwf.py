@@ -136,11 +136,17 @@ class DatasetCacher:
     )
     cache_folder: str = "./.xarray-ecmwf-cache"
 
-    def request_data_file(self, request: dict[str, Any]) -> tuple[Any, str]:
+    def request_data_file(
+        self, request: dict[str, Any], next_request: dict[str, Any] | None = None
+    ) -> tuple[Any, str]:
         # asks the provider: returns the result to download, and where the data
         #   file is kept in the cache folder, shared by every reader of the request
         LOGGER.info(f"retrieving {request}")
         result = self.request_client.submit_and_wait_on_result(request)
+        # the provider works on the next request while this one is processed
+        prefetch = getattr(self.request_client, "prefetch", None)
+        if next_request is not None and prefetch is not None:
+            prefetch(next_request)
         filename = self.request_client.get_filename(result)
         return result, os.path.join(self.cache_folder, filename)
 
@@ -170,13 +176,17 @@ class DatasetCacher:
 
     @contextlib.contextmanager
     def open_data_file_and_clean(
-        self, request: dict[str, Any], tries: int = 2
+        self,
+        request: dict[str, Any],
+        tries: int = 2,
+        *,
+        next_request: dict[str, Any] | None = None,
     ) -> Iterator[xr.Dataset]:
         # only the request and the download are tried again, e.g. when polytope
         #   returns an empty file
         for try_ in range(tries):
             try:
-                result, cache_path = self.request_data_file(request)
+                result, cache_path = self.request_data_file(request, next_request)
                 read_path = self.maybe_download_data_file(result, cache_path)
                 break
             except RuntimeError:
