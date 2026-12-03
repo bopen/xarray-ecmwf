@@ -63,20 +63,29 @@ JOB_JSON = {
 }
 
 
-class FakeDatastoreClient:
-    request: dict[str, Any] = {}
+# the requests submitted to the fake ecmwf.datastores.Client, in order
+@pytest.fixture
+def submitted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    requests: list[dict[str, Any]] = []
 
-    def __init__(self, **_kwargs: Any) -> None:
-        pass
+    class FakeDatastoreClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
 
-    def submit(self, dataset: str, request: dict[str, Any]) -> Any:
-        FakeDatastoreClient.request = request
-        results = SimpleNamespace(
-            location="https://example.com/data.grib", download=lambda target: target
-        )
-        return SimpleNamespace(
-            request_id="job-id", json=JOB_JSON, get_results=lambda: results
-        )
+        def submit(self, dataset: str, request: dict[str, Any]) -> Any:
+            requests.append(request)
+            results = SimpleNamespace(
+                location="https://example.com/data.grib",
+                download=lambda target: target,
+            )
+            return SimpleNamespace(
+                request_id="job-id", json=JOB_JSON, get_results=lambda: results
+            )
+
+    monkeypatch.setattr(
+        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
+    )
+    return requests
 
 
 def as_list(value: str | list[str]) -> list[str]:
@@ -178,37 +187,28 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
 
 
 def test_submit_adds_grib_format_only_when_unset(
-    monkeypatch: pytest.MonkeyPatch,
+    submitted: list[dict[str, Any]],
 ) -> None:
-    monkeypatch.setattr(
-        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
-    )
     client = CdsapiRequestClient()
 
     client.submit_and_wait_on_result({"dataset": "dummy", "variable": ["x"]})
-    assert FakeDatastoreClient.request["format"] == "grib"
-
     client.submit_and_wait_on_result(
         {"dataset": "dummy", "variable": ["x"], "format": "netcdf"}
     )
-    assert FakeDatastoreClient.request["format"] == "netcdf"
+
+    assert [request["format"] for request in submitted] == ["grib", "netcdf"]
 
 
 def test_submit_logs_timings_and_keeps_download(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    submitted: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(
-        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
-    )
     client = CdsapiRequestClient()
 
     with caplog.at_level(logging.INFO, logger="xarray_ecmwf.client_cdsapi"):
         result = client.submit_and_wait_on_result({"dataset": "dummy"})
 
-    assert (
-        "CDS request job-id served from a CDS job, timings: {'queue_seconds': 30.0"
-        in caplog.text
-    )
+    assert "CDS request job-id served from a CDS job" in caplog.text
+    assert "'queue_seconds': 30.0" in caplog.text
     assert client.get_filename(result) == "data.grib"
     assert client.download(result, "target.grib") == "target.grib"
 
