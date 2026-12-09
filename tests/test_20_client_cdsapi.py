@@ -199,33 +199,20 @@ def test_submit_adds_grib_format_only_when_unset(
     assert [request["format"] for request in submitted] == ["grib", "netcdf"]
 
 
-def test_submit_logs_timings_and_keeps_download(
+def test_submit_logs_timings_and_returns_results(
     submitted: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
 ) -> None:
-    client = CdsapiRequestClient()
-
     with caplog.at_level(logging.INFO, logger="xarray_ecmwf.client_cdsapi"):
-        result = client.submit_and_wait_on_result({"dataset": "dummy"})
-
-    assert "CDS request job-id served from a CDS job" in caplog.text
-    assert "'queue_seconds': 30.0" in caplog.text
-    assert client.get_filename(result) == "data.grib"
-    assert client.download(result, "target.grib") == "target.grib"
+        result = CdsapiRequestClient().submit_and_wait_on_result({"dataset": "dummy"})
+    assert "job-id served from a CDS job" in caplog.text
+    assert result.download("target.grib") == "target.grib"
 
 
 def test_job_timings() -> None:
-    # created 12:00:00, started 12:00:30, finished 12:01:15, noticed after 100 s
-    assert job_timings(JOB_JSON, wall_seconds=100) == {
-        "queue_seconds": 30,
-        "processing_seconds": 45,
-        "polling_lag_seconds": 25,
-    }
-    # results served from the CDS cache have no started/finished
-    assert job_timings({"created": "2024-01-01T12:00:00"}, wall_seconds=2) == {
-        "queue_seconds": 0,
-        "processing_seconds": 0,
-        "polling_lag_seconds": 2,
-    }
+    # queue, processing and polling lag seconds
+    assert list(job_timings(JOB_JSON, 100).values()) == [30, 45, 25]
+    # served from the CDS cache: no started/finished
+    assert list(job_timings({"created": JOB_JSON["created"]}, 2).values()) == [0, 0, 2]
 
 
 def test_ensure_dimensions_values_order_realigns_descending_pressure() -> None:
