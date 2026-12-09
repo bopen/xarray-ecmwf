@@ -17,7 +17,7 @@ REQUEST = {
 
 
 def test_open_dataset() -> None:
-    res = xr.open_dataset(REQUEST, engine="ecmwf")  # type: ignore
+    res = xr.open_dataset(REQUEST, engine="ecmwf")
 
     assert isinstance(res, xr.Dataset)
     assert set(res.dims) == {
@@ -32,7 +32,7 @@ def test_open_dataset() -> None:
 
 def test_compare_chunked_no_chunked() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1, "pressure_level": 1},
         chunks={},
@@ -40,7 +40,7 @@ def test_compare_chunked_no_chunked() -> None:
     res1 = ds1.data_vars["t"].load()
 
     ds2 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1, "pressure_level": 2},
         chunks={},
@@ -51,7 +51,7 @@ def test_compare_chunked_no_chunked() -> None:
     res2 = ds2.data_vars["t"].load()
 
     ds3 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1, "pressure_level": 2},
         chunks={},
@@ -62,7 +62,7 @@ def test_compare_chunked_no_chunked() -> None:
     res3 = ds3.data_vars["t"].load()
 
     ds0 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         chunks={},
     )
@@ -80,7 +80,7 @@ def test_compare_chunked_no_chunked() -> None:
 
 def test_cds_era5_single_time() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1, "pressure_level": 1},
         chunks={},
@@ -90,7 +90,7 @@ def test_cds_era5_single_time() -> None:
     assert isinstance(res1, xr.DataArray)
 
     ds2 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1, "pressure_level": 2},
         chunks={},
@@ -98,7 +98,7 @@ def test_cds_era5_single_time() -> None:
     res2 = ds2.data_vars["t"].sel(time="2022-07-16T00:00")
 
     ds0 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         chunks={},
     )
@@ -113,7 +113,7 @@ def test_cds_era5_single_time() -> None:
 
 def test_cds_era5_small_slice_time() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1, "pressure_level": 1},
         chunks={},
@@ -125,7 +125,7 @@ def test_cds_era5_small_slice_time() -> None:
     assert isinstance(res1, xr.DataArray)
 
     ds0 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1, "pressure_level": 1},
         chunks={},
@@ -138,7 +138,7 @@ def test_cds_era5_small_slice_time() -> None:
 
 def test_cds_era5_big_slice_time() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1, "pressure_level": 1},
         chunks={},

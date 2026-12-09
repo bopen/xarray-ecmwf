@@ -17,7 +17,7 @@ REQUEST = {
 
 
 def test_open_dataset() -> None:
-    res = xr.open_dataset(REQUEST, engine="ecmwf", client="ecmwf-opendata")  # type: ignore
+    res = xr.open_dataset(REQUEST, engine="ecmwf", client="ecmwf-opendata")
 
     assert isinstance(res, xr.Dataset)
     assert set(res.dims) == {"time", "step", "latitude", "longitude"}
@@ -29,7 +29,7 @@ def test_open_dataset() -> None:
 
 def test_compare_chunked_no_chunked_values() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         request_chunks={"step": 1},
@@ -38,7 +38,7 @@ def test_compare_chunked_no_chunked_values() -> None:
     res1 = ds1.data_vars["t2m"].load()
 
     ds2 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         chunks={},
@@ -51,7 +51,7 @@ def test_compare_chunked_no_chunked_values() -> None:
 
 def test_cds_era5_single_time() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         chunks={},
@@ -72,7 +72,7 @@ def test_cds_era5_single_time() -> None:
 
 def test_cds_era5_small_slice_time() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         chunks={},
@@ -94,7 +94,7 @@ def test_cds_era5_small_slice_time() -> None:
 
 def test_cds_era5_small_step() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         chunks={},
@@ -115,7 +115,7 @@ def test_cds_era5_small_step() -> None:
 
 def test_cds_era5_small_slice_step() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         chunks={},
@@ -137,7 +137,7 @@ def test_cds_era5_small_slice_step() -> None:
 @pytest.mark.xfail
 def test_compare_chunked_no_chunked() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         request_chunks={"step": 1},
@@ -146,7 +146,7 @@ def test_compare_chunked_no_chunked() -> None:
     res1 = ds1.data_vars["t2m"].load()
 
     ds2 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         client="ecmwf-opendata",
         chunks={},

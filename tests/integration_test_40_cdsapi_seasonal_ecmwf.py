@@ -20,7 +20,7 @@ REQUEST = {
 
 def test_open_dataset() -> None:
     res = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
@@ -42,7 +42,7 @@ def test_open_dataset() -> None:
 
 def test_compare_chunked_no_chunked() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
@@ -53,7 +53,7 @@ def test_compare_chunked_no_chunked() -> None:
     res1 = ds1.data_vars["t2m"].load()
 
     ds2 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"leadtime_hour": 1, "month": 1},
         chunks={},
@@ -64,7 +64,7 @@ def test_compare_chunked_no_chunked() -> None:
     res2 = ds2.data_vars["t2m"].load()
 
     ds0 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         chunks={},
     )
@@ -79,7 +79,7 @@ def test_compare_chunked_no_chunked() -> None:
 
 def test_cds_seasonal_single_time() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
@@ -90,7 +90,7 @@ def test_cds_seasonal_single_time() -> None:
     assert isinstance(res1, xr.DataArray)
 
     ds0 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         chunks={},
     )
@@ -102,7 +102,7 @@ def test_cds_seasonal_single_time() -> None:
 
 def test_cds_seasonal_small_slice_time() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
@@ -112,7 +112,7 @@ def test_cds_seasonal_small_slice_time() -> None:
 
     assert isinstance(res1, xr.DataArray)
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
     res0 = ds0.data_vars["t2m"].sel(time="2023-08-01").load()
 
     assert (res0 - res1).shape == res0.shape
@@ -121,7 +121,7 @@ def test_cds_seasonal_small_slice_time() -> None:
 
 def test_cds_seasonal_small_slice_time_and_step() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
@@ -135,7 +135,7 @@ def test_cds_seasonal_small_slice_time_and_step() -> None:
 
 def test_cds_seasonal_big_slice_time() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},

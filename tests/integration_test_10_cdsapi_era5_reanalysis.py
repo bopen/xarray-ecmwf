@@ -26,7 +26,7 @@ REQUEST_YEARS = {
 
 
 def test_open_dataset() -> None:
-    res = xr.open_dataset(REQUEST, engine="ecmwf")  # type: ignore
+    res = xr.open_dataset(REQUEST, engine="ecmwf")
 
     assert isinstance(res, xr.Dataset)
     assert set(res.dims) == {"time", "latitude", "longitude"}
@@ -34,11 +34,11 @@ def test_open_dataset() -> None:
 
 
 def test_compare_chunked_no_chunked_day() -> None:
-    ds1 = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})  # type: ignore
+    ds1 = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})
     da1 = ds1.data_vars["t2m"]
     res1 = da1.load()
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
     res0 = ds0.data_vars["t2m"].load()
 
     assert (res0 - res1).shape == res0.shape
@@ -47,7 +47,7 @@ def test_compare_chunked_no_chunked_day() -> None:
 
 def test_compare_chunked_no_chunked_month() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1},
         chunks={},
@@ -55,7 +55,7 @@ def test_compare_chunked_no_chunked_month() -> None:
     da1 = ds1.data_vars["t2m"]
     res1 = da1.load()
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
     res0 = ds0.data_vars["t2m"].load()
 
     assert (res0 - res1).shape == res0.shape
@@ -63,7 +63,7 @@ def test_compare_chunked_no_chunked_month() -> None:
 
 
 def test_cds_era5_single_time_day() -> None:
-    ds1 = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})  # type: ignore
+    ds1 = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})
 
     assert ds1.chunks["time"] == (2, 2, 2, 2)
 
@@ -73,7 +73,7 @@ def test_cds_era5_single_time_day() -> None:
     assert isinstance(res1, xr.DataArray)
 
     ds2 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1},
         chunks={},
@@ -85,7 +85,7 @@ def test_cds_era5_single_time_day() -> None:
 
     assert isinstance(res2, xr.DataArray)
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
     res0 = ds0.data_vars["t2m"].sel(time="2022-07-16T00:00").load()
 
     assert (res0 - res1).shape == res0.shape
@@ -97,7 +97,7 @@ def test_cds_era5_single_time_day() -> None:
 
 def test_cds_era5_single_time_month() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1},
         chunks={},
@@ -107,7 +107,7 @@ def test_cds_era5_single_time_month() -> None:
 
     assert isinstance(res1, xr.DataArray)
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
     res0 = ds0.data_vars["t2m"].sel(time="2022-07-16T00:00").load()
 
     assert (res0 - res1).shape == res0.shape
@@ -116,7 +116,7 @@ def test_cds_era5_single_time_month() -> None:
 
 def test_cds_era5_small_slice_time() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1},
         chunks={},
@@ -126,7 +126,7 @@ def test_cds_era5_small_slice_time() -> None:
 
     assert isinstance(res1, xr.DataArray)
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
     res0 = ds0.data_vars["t2m"].sel(time="2022-07-16").load()
 
     assert (res0 - res1).shape == res0.shape
@@ -135,7 +135,7 @@ def test_cds_era5_small_slice_time() -> None:
 
 def test_cds_era5_small_slice_time_month() -> None:
     ds1 = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1},
         chunks={},
@@ -145,7 +145,7 @@ def test_cds_era5_small_slice_time_month() -> None:
 
     assert isinstance(res1, xr.DataArray)
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
     res0 = ds0.data_vars["t2m"].sel(time="2022-07-16").load()
 
     assert (res0 - res1).shape == res0.shape
@@ -154,7 +154,7 @@ def test_cds_era5_small_slice_time_month() -> None:
 
 def test_cds_era5_empty_slice_time_day() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"day": 1},
         chunks={},
@@ -168,7 +168,7 @@ def test_cds_era5_empty_slice_time_day() -> None:
 
 def test_cds_era5_empty_slice_time_month() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1},
         chunks={},
@@ -181,7 +181,7 @@ def test_cds_era5_empty_slice_time_month() -> None:
 
 
 def test_cds_era5_big_slice_time_day() -> None:
-    ds = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})  # type: ignore
+    ds = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})
     da = ds.data_vars["t2m"]
 
     res = da.sel(time=slice("2022-07-01", "2022-07-16")).mean().compute()
@@ -192,7 +192,7 @@ def test_cds_era5_big_slice_time_day() -> None:
 
 def test_cds_era5_big_slice_time_month() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1},
         chunks={},
@@ -207,7 +207,7 @@ def test_cds_era5_big_slice_time_month() -> None:
 
 def test_compare_chunked_no_chunked_year() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"year": 1},
         chunks={},
@@ -222,13 +222,13 @@ def test_compare_chunked_no_chunked_year() -> None:
 
 def test_compare_chunked_no_chunked_year_n() -> None:
     # no year chunking
-    ds0 = xr.open_dataset(REQUEST_YEARS, engine="ecmwf", chunks={})  # type: ignore
+    ds0 = xr.open_dataset(REQUEST_YEARS, engine="ecmwf", chunks={})
     assert ds0.chunks["time"] == (6,)
     res0 = ds0.data_vars["t2m"].load()
 
     # 1 year chunking
     ds1 = xr.open_dataset(
-        REQUEST_YEARS,  # type: ignore
+        REQUEST_YEARS,
         engine="ecmwf",
         request_chunks={"year": 1},
         chunks={},
@@ -238,7 +238,7 @@ def test_compare_chunked_no_chunked_year_n() -> None:
 
     # 2 years chunking
     ds2 = xr.open_dataset(
-        REQUEST_YEARS,  # type: ignore
+        REQUEST_YEARS,
         engine="ecmwf",
         request_chunks={"year": 2},
         chunks={},
@@ -254,7 +254,7 @@ def test_compare_chunked_no_chunked_year_n() -> None:
 
 def test_cds_era5_small_slice_time_longitute() -> None:
     ds = xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_chunks={"month": 1},
         chunks={},
