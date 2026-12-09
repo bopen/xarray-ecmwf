@@ -37,7 +37,8 @@ def job_timings(job_json: dict[str, Any], wall_seconds: float) -> dict[str, floa
     """
     # job phases from server timestamps, so the client clock does not matter
     created = string_to_datetime(job_json["created"])
-    if served_from_cache(job_json):
+    # a job served from the CDS cache has no started/finished
+    if not job_json.get("finished"):
         started = finished = created
     else:
         started = string_to_datetime(job_json["started"])
@@ -63,7 +64,8 @@ def log_job_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> Non
             "cannot read CDS request %s timings", remote.request_id, exc_info=True
         )
         return
-    source = "the CDS cache" if served_from_cache(job_json) else "a CDS job"
+    served_from_cache = not job_json.get("finished")
+    source = "the CDS cache" if served_from_cache else "a CDS job"
     LOGGER.info(
         "CDS request %s served from %s, timings: %s", remote.request_id, source, timings
     )
