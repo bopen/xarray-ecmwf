@@ -136,7 +136,7 @@ def open_dummy_dataset(
     open_dataset: Any = open_missing_first_step,
 ) -> xr.Dataset:
     return xr.open_dataset(
-        request,  # type: ignore
+        request,
         engine="ecmwf",
         request_chunks=request_chunks,
         request_client_class=MissingFirstStepClient,

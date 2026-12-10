@@ -170,7 +170,7 @@ def test_a_private_copy_that_cannot_be_opened_is_deleted(
 def test_open_dataset_names_the_new_key_for_old_ones(old_key: str) -> None:
     with pytest.raises(TypeError, match="replaced by 'data_files'"):
         xr.open_dataset(
-            REQUEST,  # type: ignore
+            REQUEST,
             engine="ecmwf",
             request_client_class=DummyClient,
             cache_kwargs={old_key: False},
@@ -201,7 +201,7 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
     if data_files:
         cache_kwargs["data_files"] = data_files
     xr.open_dataset(
-        REQUEST,  # type: ignore
+        REQUEST,
         engine="ecmwf",
         request_client_class=DummyClient,
         cache_kwargs=cache_kwargs,

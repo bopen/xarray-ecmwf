@@ -61,7 +61,7 @@ def log_job_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> Non
 
 @attrs.define
 class CdsapiRequestClient:
-    client_kwargs: dict[str, Any] = {"maximum_tries": 1}
+    client_kwargs: dict[str, Any]
 
     def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
         request = request.copy()
@@ -140,13 +140,13 @@ class CdsapiRequestChunker:
                 self.chunks[coord_name] = coord_chunk
                 self.chunk_requests[coord_name] = coord_chunk_request
                 if coord_name == "step":
-                    self.chunked_coords[coord_name] = xr.IndexVariable(  # type: ignore
+                    self.chunked_coords[coord_name] = xr.IndexVariable(
                         "step",
                         coord * np.timedelta64(3600000000000, "ns"),
                         **indexer_kwargs,
                     )
                 else:
-                    self.chunked_coords[coord_name] = xr.IndexVariable(  # type: ignore
+                    self.chunked_coords[coord_name] = xr.IndexVariable(
                         coord_name, coord, {}
                     )
         return
@@ -179,7 +179,7 @@ class CdsapiRequestChunker:
                 if self.force_end_date is not None or len(time_chunk_requests) > 1:
                     self.chunks[self.time_dim] = time_chunk
                     self.chunk_requests[self.time_dim] = time_chunk_requests
-                    self.chunked_coords[self.time_dim] = xr.IndexVariable(  # type: ignore
+                    self.chunked_coords[self.time_dim] = xr.IndexVariable(
                         self.time_dim, time, {}
                     )
         self.maybe_update_coords_and_chunk_info("leadtime_hour", "step")
