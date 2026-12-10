@@ -1,13 +1,19 @@
 import concurrent.futures
+import contextlib
 import os
 import threading
 import time
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
+import dask.config
 import numpy as np
 import pytest
 import xarray as xr
+from dask.base import compute
+from dask.delayed import delayed
+from dask.distributed import Client, LocalCluster
 
 from xarray_ecmwf import engine_ecmwf
 
@@ -445,3 +451,152 @@ def test_data_files_keep_reads_share_the_cached_file(tmp_path: Path) -> None:
     client = SlowClient({})
     paths = read_concurrently(tmp_path, "keep", client, [REQUEST] * 4)
     assert set(paths) == {os.path.realpath(tmp_path / "request.grib")}
+
+
+# writes when each request was open at the provider, one file per request
+class TimedClient(DummyClient):
+    def __init__(self, client_kwargs: dict[str, Any]) -> None:
+        super().__init__(client_kwargs)
+        self.folder = Path(client_kwargs["folder"])
+
+    def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
+        submitted = time.time()
+        time.sleep(0.5)
+        (self.folder / f"{uuid.uuid4()}.open").write_text(f"{submitted} {time.time()}")
+        return request
+
+
+# the most requests open at the same time
+def most_open(folder: Path) -> int:
+    spans = [
+        [float(value) for value in path.read_text().split()]
+        for path in folder.glob("*.open")
+    ]
+    return max(sum(start <= s < end for start, end in spans) for s, _ in spans)
+
+
+# reads a request as an ingestion does in its dask task: opens it there, then
+#   computes with the local threads, where xarray's get_write_lock is per process
+def read_in_task(folder: str, key: str, one_request_at_a_time: bool) -> None:
+    with dask.config.set(scheduler="threads"):
+        cacher = engine_ecmwf.DatasetCacher(
+            TimedClient({"folder": folder}),
+            open_dummy,
+            cache_folder=folder,
+            request_lock=engine_ecmwf.get_request_lock({"key": key})
+            if one_request_at_a_time
+            else contextlib.nullcontext(),
+        )
+
+        def read() -> None:
+            with cacher.open_data_file_and_clean(REQUEST):
+                pass
+
+        compute(delayed(read)(), delayed(read)())  # type: ignore
+
+
+@pytest.fixture(scope="module")
+def cluster_client() -> Iterator[Client]:
+    with (
+        LocalCluster(  # type: ignore
+            n_workers=2, threads_per_worker=1, processes=True, dashboard_address=None
+        ) as cluster,
+        Client(cluster) as client,  # type: ignore
+    ):
+        yield client
+
+
+# the two tasks run in different processes, as two jobs with the same key do
+@pytest.mark.parametrize(
+    "keys, one_request_at_a_time, one_open",
+    [
+        (["a", "a"], True, True),
+        (["a", "a"], False, False),
+        (["a", "b"], True, False),
+    ],
+)
+def test_one_request_at_a_time_per_key_on_a_cluster(
+    tmp_path: Path,
+    cluster_client: Client,
+    keys: list[str],
+    one_request_at_a_time: bool,
+    one_open: bool,
+) -> None:
+    workers = list(cluster_client.scheduler_info()["workers"])
+    futures = [
+        cluster_client.submit(
+            read_in_task,
+            str(tmp_path),
+            key,
+            one_request_at_a_time,
+            workers=[worker],
+            pure=False,
+        )
+        for key, worker in zip(keys, workers, strict=True)
+    ]
+    cluster_client.gather(futures)  # type: ignore
+    assert len(list(tmp_path.glob("*.open"))) == 4
+    assert (most_open(tmp_path) == 1) is one_open
+
+
+def test_one_request_at_a_time_without_a_cluster(tmp_path: Path) -> None:
+    read_in_task(str(tmp_path), "a", one_request_at_a_time=True)
+    assert most_open(tmp_path) == 1
+
+
+def test_a_failed_request_lets_the_next_one_go(tmp_path: Path) -> None:
+    class FailingClient(DummyClient):
+        def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
+            raise ValueError("rejected")
+
+    lock = engine_ecmwf.get_request_lock({"key": "a"})
+    cacher = engine_ecmwf.DatasetCacher(
+        FailingClient({}), open_dummy, cache_folder=str(tmp_path), request_lock=lock
+    )
+    with pytest.raises(ValueError, match="rejected"):
+        cacher.request_data_file(REQUEST)
+    assert not lock.locked()
+
+
+# the next request goes out while the file of the previous one is downloaded
+def test_one_request_at_a_time_does_not_wait_for_downloads(tmp_path: Path) -> None:
+    lock = engine_ecmwf.get_request_lock({"key": "a"})
+
+    class CheckingClient(DummyClient):
+        def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
+            assert lock.locked()
+            return request
+
+        def download(self, result: Any, target: str | None = None) -> str:
+            assert not lock.locked()
+            return super().download(result, target)
+
+    cacher = engine_ecmwf.DatasetCacher(
+        CheckingClient({}), open_dummy, cache_folder=str(tmp_path), request_lock=lock
+    )
+    with cacher.open_data_file_and_clean(REQUEST):
+        pass
+
+
+@pytest.mark.parametrize("one_request_at_a_time", [False, True])
+def test_open_dataset_passes_one_request_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, one_request_at_a_time: bool
+) -> None:
+    locks = []
+
+    def recording_lock(client_kwargs: dict[str, Any]) -> Any:
+        locks.append(client_kwargs["key"])
+        return contextlib.nullcontext()
+
+    monkeypatch.setattr(engine_ecmwf, "get_request_lock", recording_lock)
+    with pytest.raises(ValueError, match="can't open"):
+        xr.open_dataset(
+            REQUEST,
+            engine="ecmwf",
+            client_kwargs={"key": "a"},
+            cache_kwargs={"cache_folder": str(tmp_path)},
+            request_client_class=DummyClient,
+            open_dataset=open_broken,
+            one_request_at_a_time=one_request_at_a_time,
+        )
+    assert locks == (["a"] if one_request_at_a_time else [])

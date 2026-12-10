@@ -103,6 +103,22 @@ The option applies to requests that contain `year`. A request that uses `date` i
 
 The CDS request for a year still carries the original `month` list. The coordinate ends at the last timestamp that is not after `force_end_date`.
 
+## `one_request_at_a_time`
+
+ECMWF [asks](https://forum.ecmwf.int/t/data-stores-service-protection-measures-affecting-data-downloads-and-account-access-cds-ads-ewds-ecds/15481) to submit requests to its data stores one after the other. With `one_request_at_a_time=True` a request is sent only when the previous one with the same `key` in `client_kwargs` is ready. Downloads still overlap: the next request goes out while the previous file is downloaded and read.
+
+```python
+>>> ds = xr.open_dataset(
+...     request,
+...     engine="ecmwf",
+...     client_kwargs={"key": "..."},
+...     one_request_at_a_time=True,
+... )  # doctest: +SKIP
+
+```
+
+On a Dask distributed cluster the rule holds for all the jobs that use the same scheduler. Without one, it holds inside one process. It's off by default.
+
 ## License
 
 ```
