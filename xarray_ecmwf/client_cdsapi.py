@@ -1,5 +1,6 @@
 import bisect
 import logging
+import time
 from typing import Any
 
 import attrs
@@ -22,6 +23,42 @@ DIMS_ORDER = (
 )
 
 
+def log_job_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> None:
+    """Log the seconds a CDS job spent queued, processing and waiting to be polled.
+
+    A job served from the CDS cache does no work, so it counts as started and
+    finished when created (zero queue/processing).
+    """
+    # the timings cost GETs: skip them when nobody reads the log line
+    if not LOGGER.isEnabledFor(logging.INFO):
+        return
+    # timings are diagnostics only, so failing to read them must not fail the download
+    try:
+        created, started, finished = (
+            remote.created_at,
+            remote.started_at,
+            remote.finished_at,
+        )
+    except Exception:
+        LOGGER.warning(
+            "cannot read CDS request %s timings", remote.request_id, exc_info=True
+        )
+        return
+    # a job served from the CDS cache has no started/finished
+    served_from_cache = finished is None
+    started = started or created
+    finished = finished or created
+    seconds = {
+        "queue_seconds": (started - created).total_seconds(),
+        "processing_seconds": (finished - started).total_seconds(),
+        "polling_lag_seconds": wall_seconds - (finished - created).total_seconds(),
+    }
+    source = "the CDS cache" if served_from_cache else "a CDS job"
+    LOGGER.info(
+        "CDS request %s served from %s, timings: %s", remote.request_id, source, seconds
+    )
+
+
 @attrs.define
 class CdsapiRequestClient:
     client_kwargs: dict[str, Any]
@@ -34,7 +71,11 @@ class CdsapiRequestClient:
         # default only when the request does not already pick a format.
         if "format" not in request and "data_format" not in request:
             request = request | {"format": "grib"}
-        return client.submit_and_wait_on_results(dataset, request)
+        start = time.perf_counter()
+        remote = client.submit(dataset, request)
+        results = remote.get_results()
+        log_job_timings(remote, time.perf_counter() - start)
+        return results
 
     def get_filename(self, result: Any) -> str:
         return result.location.split("/")[-1]  # type: ignore

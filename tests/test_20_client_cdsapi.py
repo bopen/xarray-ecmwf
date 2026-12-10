@@ -1,6 +1,9 @@
+import datetime
 import hashlib
 import json
+import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -8,7 +11,12 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from xarray_ecmwf.client_cdsapi import CdsapiRequestChunker, CdsapiRequestClient
+from xarray_ecmwf.client_cdsapi import (
+    LOGGER,
+    CdsapiRequestChunker,
+    CdsapiRequestClient,
+    log_job_timings,
+)
 
 # CDS can return fewer time steps than requested for the first request of a
 # dataset: ERA5-Land hourly has no 1950-01-01 00:00. xarray-ecmwf must return
@@ -48,6 +56,25 @@ class MissingFirstStepClient:
         assert target is not None
         Path(target).write_text(json.dumps(result))
         return target
+
+
+# the requests submitted to the fake ecmwf.datastores.Client, in order
+@pytest.fixture
+def submitted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    requests: list[dict[str, Any]] = []
+
+    class FakeDatastoreClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def submit(self, dataset: str, request: dict[str, Any]) -> Any:
+            requests.append(request)
+            return SimpleNamespace(request_id="job-id", get_results=lambda: None)
+
+    monkeypatch.setattr(
+        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
+    )
+    return requests
 
 
 def as_list(value: str | list[str]) -> list[str]:
@@ -149,33 +176,59 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
 
 
 def test_submit_adds_grib_format_only_when_unset(
-    monkeypatch: pytest.MonkeyPatch,
+    submitted: list[dict[str, Any]],
 ) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakeDatastoreClient:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        def submit_and_wait_on_results(
-            self, dataset: str, request: dict[str, Any]
-        ) -> Any:
-            captured["request"] = request
-            return request
-
-    monkeypatch.setattr(
-        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client",
-        FakeDatastoreClient,
-    )
     client = CdsapiRequestClient({})
 
     client.submit_and_wait_on_result({"dataset": "dummy", "variable": ["x"]})
-    assert captured["request"]["format"] == "grib"
-
     client.submit_and_wait_on_result(
         {"dataset": "dummy", "variable": ["x"], "format": "netcdf"}
     )
-    assert captured["request"]["format"] == "netcdf"
+
+    assert [request["format"] for request in submitted] == ["grib", "netcdf"]
+
+
+def test_log_job_timings(caplog: pytest.LogCaptureFixture) -> None:
+    created = datetime.datetime(2024, 1, 1, 12, 0, 0)
+    job: Any = SimpleNamespace(
+        request_id="job-id",
+        created_at=created,
+        started_at=created + datetime.timedelta(seconds=30),
+        finished_at=created + datetime.timedelta(seconds=75),
+    )
+    # served from the CDS cache: no started/finished
+    cached: Any = SimpleNamespace(
+        request_id="cached-id", created_at=created, started_at=None, finished_at=None
+    )
+    # reading its timestamps raises AttributeError
+    unreadable: Any = SimpleNamespace(request_id="unreadable-id")
+
+    # INFO disabled: the timestamps are not read, so no warning either
+    with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        log_job_timings(unreadable, 100)
+    assert caplog.records == []
+
+    with caplog.at_level(logging.INFO, logger=LOGGER.name):
+        # unreadable timestamps must not fail the download
+        log_job_timings(unreadable, 100)
+        log_job_timings(job, 100)
+        log_job_timings(cached, 2)
+    unreadable_record, job_record, cached_record = caplog.records
+    assert unreadable_record.levelno == logging.WARNING
+    assert job_record.args == (
+        "job-id",
+        "a CDS job",
+        {
+            "queue_seconds": 30.0,
+            "processing_seconds": 45.0,
+            "polling_lag_seconds": 25.0,
+        },
+    )
+    assert cached_record.args == (
+        "cached-id",
+        "the CDS cache",
+        {"queue_seconds": 0.0, "processing_seconds": 0.0, "polling_lag_seconds": 2.0},
+    )
 
 
 def test_ensure_dimensions_values_order_realigns_descending_pressure() -> None:
