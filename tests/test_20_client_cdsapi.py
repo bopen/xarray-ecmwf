@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import json
 import logging
@@ -14,7 +15,6 @@ from xarray_ecmwf.client_cdsapi import (
     CdsapiRequestChunker,
     CdsapiRequestClient,
     log_job_timings,
-    log_timings,
 )
 
 # CDS can return fewer time steps than requested for the first request of a
@@ -57,10 +57,10 @@ class MissingFirstStepClient:
         return target
 
 
-JOB_JSON = {
-    "created": "2024-01-01T12:00:00",
-    "started": "2024-01-01T12:00:30",
-    "finished": "2024-01-01T12:01:15",
+JOB_TIMESTAMPS = {
+    "created_at": datetime.datetime(2024, 1, 1, 12, 0, 0),
+    "started_at": datetime.datetime(2024, 1, 1, 12, 0, 30),
+    "finished_at": datetime.datetime(2024, 1, 1, 12, 1, 15),
 }
 
 
@@ -80,7 +80,7 @@ def submitted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
                 download=lambda target: target,
             )
             return SimpleNamespace(
-                request_id="job-id", json=JOB_JSON, get_results=lambda: results
+                request_id="job-id", get_results=lambda: results, **JOB_TIMESTAMPS
             )
 
     monkeypatch.setattr(
@@ -209,48 +209,47 @@ def test_submit_logs_timings_and_returns_results(
     assert result.download("target.grib") == "target.grib"
 
 
-def test_log_job_timings(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.INFO, logger="xarray_ecmwf.client_cdsapi"):
-        log_job_timings("job-id", JOB_JSON, 100)
-        # served from the CDS cache: no started/finished
-        log_job_timings("cached-id", {"created": JOB_JSON["created"]}, 2)
-    job_message, cached_message = caplog.messages
-    assert job_message == (
-        "CDS request job-id served from a CDS job, timings: {'queue_seconds': 30.0, "
-        "'processing_seconds': 45.0, 'polling_lag_seconds': 25.0}"
-    )
-    assert cached_message == (
-        "CDS request cached-id served from the CDS cache, timings: "
-        "{'queue_seconds': 0.0, 'processing_seconds': 0.0, 'polling_lag_seconds': 2.0}"
-    )
-
-
 class UnreadableRemote:
     request_id = "unreadable-id"
 
     @property
-    def json(self) -> dict[str, Any]:
+    def created_at(self) -> datetime.datetime:
         raise RuntimeError("CDS unreachable")
 
 
-def test_log_timings(caplog: pytest.LogCaptureFixture) -> None:
+def test_log_job_timings(caplog: pytest.LogCaptureFixture) -> None:
     logger = "xarray_ecmwf.client_cdsapi"
-    # INFO disabled: the job json is not read, so no warning either
+    # INFO disabled: the timestamps are not read, so no warning either
     with caplog.at_level(logging.WARNING, logger=logger):
-        log_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
+        log_job_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
     assert caplog.records == []
 
-    remote = SimpleNamespace(request_id="job-id", json=JOB_JSON)
+    job_remote = SimpleNamespace(request_id="job-id", **JOB_TIMESTAMPS)
+    # served from the CDS cache: no started/finished
+    cached_remote = SimpleNamespace(
+        request_id="cached-id",
+        created_at=JOB_TIMESTAMPS["created_at"],
+        started_at=None,
+        finished_at=None,
+    )
     with caplog.at_level(logging.INFO, logger=logger):
-        # an unreadable job json must not fail the download
-        log_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
-        log_timings(remote, 100)  # type: ignore[arg-type]
-    unreadable_record, timings_record = caplog.records
+        # unreadable timestamps must not fail the download
+        log_job_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
+        log_job_timings(job_remote, 100)  # type: ignore[arg-type]
+        log_job_timings(cached_remote, 2)  # type: ignore[arg-type]
+    unreadable_record, job_record, cached_record = caplog.records
     assert unreadable_record.levelno == logging.WARNING
-    assert unreadable_record.getMessage() == "cannot read CDS request unreadable-id job"
-    assert timings_record.levelno == logging.INFO
-    assert timings_record.getMessage().startswith(
-        "CDS request job-id served from a CDS job, timings: "
+    assert (
+        unreadable_record.getMessage()
+        == "cannot read CDS request unreadable-id timings"
+    )
+    assert job_record.getMessage() == (
+        "CDS request job-id served from a CDS job, timings: {'queue_seconds': 30.0, "
+        "'processing_seconds': 45.0, 'polling_lag_seconds': 25.0}"
+    )
+    assert cached_record.getMessage() == (
+        "CDS request cached-id served from the CDS cache, timings: "
+        "{'queue_seconds': 0.0, 'processing_seconds': 0.0, 'polling_lag_seconds': 2.0}"
     )
 
 
