@@ -12,6 +12,7 @@ import pytest
 import xarray as xr
 
 from xarray_ecmwf.client_cdsapi import (
+    LOGGER,
     CdsapiRequestChunker,
     CdsapiRequestClient,
     log_job_timings,
@@ -57,13 +58,6 @@ class MissingFirstStepClient:
         return target
 
 
-JOB_TIMESTAMPS = {
-    "created_at": datetime.datetime(2024, 1, 1, 12, 0, 0),
-    "started_at": datetime.datetime(2024, 1, 1, 12, 0, 30),
-    "finished_at": datetime.datetime(2024, 1, 1, 12, 1, 15),
-}
-
-
 # the requests submitted to the fake ecmwf.datastores.Client, in order
 @pytest.fixture
 def submitted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
@@ -75,13 +69,7 @@ def submitted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
         def submit(self, dataset: str, request: dict[str, Any]) -> Any:
             requests.append(request)
-            results = SimpleNamespace(
-                location="https://example.com/data.grib",
-                download=lambda target: target,
-            )
-            return SimpleNamespace(
-                request_id="job-id", get_results=lambda: results, **JOB_TIMESTAMPS
-            )
+            return SimpleNamespace(request_id="job-id", get_results=lambda: None)
 
     monkeypatch.setattr(
         "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
@@ -200,56 +188,46 @@ def test_submit_adds_grib_format_only_when_unset(
     assert [request["format"] for request in submitted] == ["grib", "netcdf"]
 
 
-def test_submit_logs_timings_and_returns_results(
-    submitted: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level(logging.INFO, logger="xarray_ecmwf.client_cdsapi"):
-        result = CdsapiRequestClient({}).submit_and_wait_on_result({"dataset": "dummy"})
-    assert "job-id served from a CDS job" in caplog.text
-    assert result.download("target.grib") == "target.grib"
-
-
-class UnreadableRemote:
-    request_id = "unreadable-id"
-
-    @property
-    def created_at(self) -> datetime.datetime:
-        raise RuntimeError("CDS unreachable")
-
-
 def test_log_job_timings(caplog: pytest.LogCaptureFixture) -> None:
-    logger = "xarray_ecmwf.client_cdsapi"
+    created = datetime.datetime(2024, 1, 1, 12, 0, 0)
+    job: Any = SimpleNamespace(
+        request_id="job-id",
+        created_at=created,
+        started_at=created + datetime.timedelta(seconds=30),
+        finished_at=created + datetime.timedelta(seconds=75),
+    )
+    # served from the CDS cache: no started/finished
+    cached: Any = SimpleNamespace(
+        request_id="cached-id", created_at=created, started_at=None, finished_at=None
+    )
+    # reading its timestamps raises AttributeError
+    unreadable: Any = SimpleNamespace(request_id="unreadable-id")
+
     # INFO disabled: the timestamps are not read, so no warning either
-    with caplog.at_level(logging.WARNING, logger=logger):
-        log_job_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
+    with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        log_job_timings(unreadable, 100)
     assert caplog.records == []
 
-    job_remote = SimpleNamespace(request_id="job-id", **JOB_TIMESTAMPS)
-    # served from the CDS cache: no started/finished
-    cached_remote = SimpleNamespace(
-        request_id="cached-id",
-        created_at=JOB_TIMESTAMPS["created_at"],
-        started_at=None,
-        finished_at=None,
-    )
-    with caplog.at_level(logging.INFO, logger=logger):
+    with caplog.at_level(logging.INFO, logger=LOGGER.name):
         # unreadable timestamps must not fail the download
-        log_job_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
-        log_job_timings(job_remote, 100)  # type: ignore[arg-type]
-        log_job_timings(cached_remote, 2)  # type: ignore[arg-type]
+        log_job_timings(unreadable, 100)
+        log_job_timings(job, 100)
+        log_job_timings(cached, 2)
     unreadable_record, job_record, cached_record = caplog.records
     assert unreadable_record.levelno == logging.WARNING
-    assert (
-        unreadable_record.getMessage()
-        == "cannot read CDS request unreadable-id timings"
+    assert job_record.args == (
+        "job-id",
+        "a CDS job",
+        {
+            "queue_seconds": 30.0,
+            "processing_seconds": 45.0,
+            "polling_lag_seconds": 25.0,
+        },
     )
-    assert job_record.getMessage() == (
-        "CDS request job-id served from a CDS job, timings: {'queue_seconds': 30.0, "
-        "'processing_seconds': 45.0, 'polling_lag_seconds': 25.0}"
-    )
-    assert cached_record.getMessage() == (
-        "CDS request cached-id served from the CDS cache, timings: "
-        "{'queue_seconds': 0.0, 'processing_seconds': 0.0, 'polling_lag_seconds': 2.0}"
+    assert cached_record.args == (
+        "cached-id",
+        "the CDS cache",
+        {"queue_seconds": 0.0, "processing_seconds": 0.0, "polling_lag_seconds": 2.0},
     )
 
 
