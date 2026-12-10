@@ -11,6 +11,7 @@ import uuid
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
 import attrs
+import dask.utils
 import numpy as np
 import xarray as xr
 
@@ -125,6 +126,22 @@ def robust_save_to_file(
             raise ex
 
 
+def get_request_lock(client_kwargs: dict[str, Any]) -> Any:
+    # one lock per key, shared by every process of the dask cluster if there's one.
+    #   Not xarray's get_write_lock: in a task that computes with the local threads, as
+    #   hedp-data-access does, that lock is per process. Call it in the task itself: the
+    #   lock finds the worker there, not in the local threads. If the process holding
+    #   it dies, dask frees it after distributed.scheduler.locks.lease-timeout (30 s)
+    key = str(client_kwargs.get("key", ""))
+    name = f"xarray-ecmwf-request-{hashlib.sha256(key.encode()).hexdigest()[:12]}"
+    try:
+        from dask.distributed import Lock
+    except ImportError:
+        return dask.utils.SerializableLock(name)
+    lock = Lock(name)  # type: ignore
+    return lock if lock.scheduler else dask.utils.SerializableLock(name)
+
+
 @attrs.define(slots=False)
 class DatasetCacher:
     request_client: client_common.RequestClientProtocol
@@ -135,12 +152,15 @@ class DatasetCacher:
         default="delete", validator=attrs.validators.in_(["keep", "delete", "refresh"])
     )
     cache_folder: str = "./.xarray-ecmwf-cache"
+    # held while a request is open at the provider, not while its file is downloaded
+    request_lock: Any = attrs.field(factory=contextlib.nullcontext)
 
     def request_data_file(self, request: dict[str, Any]) -> tuple[Any, str]:
         # asks the provider: returns the result to download, and where the data
         #   file is kept in the cache folder, shared by every reader of the request
         LOGGER.info(f"retrieving {request}")
-        result = self.request_client.submit_and_wait_on_result(request)
+        with self.request_lock:
+            result = self.request_client.submit_and_wait_on_result(request)
         filename = self.request_client.get_filename(result)
         return result, os.path.join(self.cache_folder, filename)
 
@@ -245,6 +265,7 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
         request_chunker_kwargs: dict[str, Any] = {},
         request_client_class: type[client_common.RequestClientProtocol] | None = None,
         open_dataset: Callable[[str], xr.Dataset] = xr.open_dataset,
+        one_request_at_a_time: bool = False,
     ) -> xr.Dataset:
         if not isinstance(filename_or_obj, dict):
             raise TypeError("argument must be a valid request dictionary")
@@ -271,6 +292,10 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
         open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
+        if one_request_at_a_time:
+            cache_kwargs = cache_kwargs | {
+                "request_lock": get_request_lock(client_kwargs)
+            }
         dataset_cacher = DatasetCacher(request_client, open_dataset, **cache_kwargs)
         LOGGER.info(request_chunker.get_request_dimensions())
 
