@@ -190,7 +190,7 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
 def test_submit_adds_grib_format_only_when_unset(
     submitted: list[dict[str, Any]],
 ) -> None:
-    client = CdsapiRequestClient()
+    client = CdsapiRequestClient({})
 
     client.submit_and_wait_on_result({"dataset": "dummy", "variable": ["x"]})
     client.submit_and_wait_on_result(
@@ -204,7 +204,7 @@ def test_submit_logs_timings_and_returns_results(
     submitted: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.INFO, logger="xarray_ecmwf.client_cdsapi"):
-        result = CdsapiRequestClient().submit_and_wait_on_result({"dataset": "dummy"})
+        result = CdsapiRequestClient({}).submit_and_wait_on_result({"dataset": "dummy"})
     assert "job-id served from a CDS job" in caplog.text
     assert result.download("target.grib") == "target.grib"
 
