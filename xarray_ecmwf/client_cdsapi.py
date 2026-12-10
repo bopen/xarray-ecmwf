@@ -24,13 +24,10 @@ DIMS_ORDER = (
 )
 
 
-def served_from_cache(job_json: dict[str, Any]) -> bool:
-    # a job served from the CDS cache has no started/finished
-    return not job_json.get("finished")
-
-
-def job_timings(job_json: dict[str, Any], wall_seconds: float) -> dict[str, float]:
-    """Seconds a CDS job spent queued, processing and waiting to be polled.
+def log_job_timings(
+    request_id: str, job_json: dict[str, Any], wall_seconds: float
+) -> None:
+    """Log the seconds a CDS job spent queued, processing and waiting to be polled.
 
     A job served from the CDS cache does no work, so it counts as started and
     finished when created (zero queue/processing).
@@ -38,19 +35,24 @@ def job_timings(job_json: dict[str, Any], wall_seconds: float) -> dict[str, floa
     # job phases from server timestamps, so the client clock does not matter
     created = string_to_datetime(job_json["created"])
     # a job served from the CDS cache has no started/finished
-    if not job_json.get("finished"):
+    served_from_cache = not job_json.get("finished")
+    if served_from_cache:
         started = finished = created
     else:
         started = string_to_datetime(job_json["started"])
         finished = string_to_datetime(job_json["finished"])
-    return {
+    timings = {
         "queue_seconds": (started - created).total_seconds(),
         "processing_seconds": (finished - started).total_seconds(),
         "polling_lag_seconds": wall_seconds - (finished - created).total_seconds(),
     }
+    source = "the CDS cache" if served_from_cache else "a CDS job"
+    LOGGER.info(
+        "CDS request %s served from %s, timings: %s", request_id, source, timings
+    )
 
 
-def log_job_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> None:
+def log_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> None:
     # the timings cost a GET: skip it when nobody reads the log line
     if not LOGGER.isEnabledFor(logging.INFO):
         return
@@ -58,17 +60,12 @@ def log_job_timings(remote: ecmwf.datastores.Remote, wall_seconds: float) -> Non
     # are diagnostics only, so failing to read them must not fail the download
     try:
         job_json = remote.json
-        timings = job_timings(job_json, wall_seconds)
     except Exception:
         LOGGER.warning(
-            "cannot read CDS request %s timings", remote.request_id, exc_info=True
+            "cannot read CDS request %s job", remote.request_id, exc_info=True
         )
         return
-    served_from_cache = not job_json.get("finished")
-    source = "the CDS cache" if served_from_cache else "a CDS job"
-    LOGGER.info(
-        "CDS request %s served from %s, timings: %s", remote.request_id, source, timings
-    )
+    log_job_timings(remote.request_id, job_json, wall_seconds)
 
 
 @attrs.define
@@ -86,7 +83,7 @@ class CdsapiRequestClient:
         start = time.perf_counter()
         remote = client.submit(dataset, request)
         results = remote.get_results()
-        log_job_timings(remote, time.perf_counter() - start)
+        log_timings(remote, time.perf_counter() - start)
         return results
 
     def get_filename(self, result: Any) -> str:

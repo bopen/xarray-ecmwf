@@ -13,7 +13,8 @@ import xarray as xr
 from xarray_ecmwf.client_cdsapi import (
     CdsapiRequestChunker,
     CdsapiRequestClient,
-    job_timings,
+    log_job_timings,
+    log_timings,
 )
 
 # CDS can return fewer time steps than requested for the first request of a
@@ -208,11 +209,49 @@ def test_submit_logs_timings_and_returns_results(
     assert result.download("target.grib") == "target.grib"
 
 
-def test_job_timings() -> None:
-    # queue, processing and polling lag seconds
-    assert list(job_timings(JOB_JSON, 100).values()) == [30, 45, 25]
-    # served from the CDS cache: no started/finished
-    assert list(job_timings({"created": JOB_JSON["created"]}, 2).values()) == [0, 0, 2]
+def test_log_job_timings(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="xarray_ecmwf.client_cdsapi"):
+        log_job_timings("job-id", JOB_JSON, 100)
+        # served from the CDS cache: no started/finished
+        log_job_timings("cached-id", {"created": JOB_JSON["created"]}, 2)
+    job_message, cached_message = caplog.messages
+    assert job_message == (
+        "CDS request job-id served from a CDS job, timings: {'queue_seconds': 30.0, "
+        "'processing_seconds': 45.0, 'polling_lag_seconds': 25.0}"
+    )
+    assert cached_message == (
+        "CDS request cached-id served from the CDS cache, timings: "
+        "{'queue_seconds': 0.0, 'processing_seconds': 0.0, 'polling_lag_seconds': 2.0}"
+    )
+
+
+class UnreadableRemote:
+    request_id = "unreadable-id"
+
+    @property
+    def json(self) -> dict[str, Any]:
+        raise RuntimeError("CDS unreachable")
+
+
+def test_log_timings(caplog: pytest.LogCaptureFixture) -> None:
+    logger = "xarray_ecmwf.client_cdsapi"
+    # INFO disabled: the job json is not read, so no warning either
+    with caplog.at_level(logging.WARNING, logger=logger):
+        log_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
+    assert caplog.records == []
+
+    remote = SimpleNamespace(request_id="job-id", json=JOB_JSON)
+    with caplog.at_level(logging.INFO, logger=logger):
+        # an unreadable job json must not fail the download
+        log_timings(UnreadableRemote(), 100)  # type: ignore[arg-type]
+        log_timings(remote, 100)  # type: ignore[arg-type]
+    unreadable_record, timings_record = caplog.records
+    assert unreadable_record.levelno == logging.WARNING
+    assert unreadable_record.getMessage() == "cannot read CDS request unreadable-id job"
+    assert timings_record.levelno == logging.INFO
+    assert timings_record.getMessage().startswith(
+        "CDS request job-id served from a CDS job, timings: "
+    )
 
 
 def test_ensure_dimensions_values_order_realigns_descending_pressure() -> None:
