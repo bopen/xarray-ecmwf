@@ -24,7 +24,7 @@ DIMS_ORDER = (
 
 @attrs.define
 class CdsapiRequestClient:
-    client_kwargs: dict[str, Any] = {}
+    client_kwargs: dict[str, Any]
 
     def submit_and_wait_on_result(self, request: dict[str, Any]) -> Any:
         request = request.copy()
