@@ -167,7 +167,7 @@ def test_submit_adds_grib_format_only_when_unset(
         "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client",
         FakeDatastoreClient,
     )
-    client = CdsapiRequestClient()
+    client = CdsapiRequestClient({})
 
     client.submit_and_wait_on_result({"dataset": "dummy", "variable": ["x"]})
     assert captured["request"]["format"] == "grib"
