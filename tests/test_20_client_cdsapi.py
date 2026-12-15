@@ -58,25 +58,6 @@ class MissingFirstStepClient:
         return target
 
 
-# the requests submitted to the fake ecmwf.datastores.Client, in order
-@pytest.fixture
-def submitted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    requests: list[dict[str, Any]] = []
-
-    class FakeDatastoreClient:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        def submit(self, dataset: str, request: dict[str, Any]) -> Any:
-            requests.append(request)
-            return SimpleNamespace(request_id="job-id", get_results=lambda: None)
-
-    monkeypatch.setattr(
-        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client", FakeDatastoreClient
-    )
-    return requests
-
-
 def as_list(value: str | list[str]) -> list[str]:
     return [value] if isinstance(value, str) else value
 
@@ -176,16 +157,31 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
 
 
 def test_submit_adds_grib_format_only_when_unset(
-    submitted: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    captured: dict[str, Any] = {}
+
+    class FakeDatastoreClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def submit(self, dataset: str, request: dict[str, Any]) -> Any:
+            captured["request"] = request
+            return SimpleNamespace(request_id="job-id", get_results=lambda: None)
+
+    monkeypatch.setattr(
+        "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client",
+        FakeDatastoreClient,
+    )
     client = CdsapiRequestClient({})
 
     client.submit_and_wait_on_result({"dataset": "dummy", "variable": ["x"]})
+    assert captured["request"]["format"] == "grib"
+
     client.submit_and_wait_on_result(
         {"dataset": "dummy", "variable": ["x"], "format": "netcdf"}
     )
-
-    assert [request["format"] for request in submitted] == ["grib", "netcdf"]
+    assert captured["request"]["format"] == "netcdf"
 
 
 def test_log_job_timings(caplog: pytest.LogCaptureFixture) -> None:
