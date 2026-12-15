@@ -1,6 +1,9 @@
+import datetime
 import hashlib
 import json
+import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -8,7 +11,12 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from xarray_ecmwf.client_cdsapi import CdsapiRequestChunker, CdsapiRequestClient
+from xarray_ecmwf.client_cdsapi import (
+    LOGGER,
+    CdsapiRequestChunker,
+    CdsapiRequestClient,
+    log_job_timings,
+)
 
 # CDS can return fewer time steps than requested for the first request of a
 # dataset: ERA5-Land hourly has no 1950-01-01 00:00. xarray-ecmwf must return
@@ -157,11 +165,9 @@ def test_submit_adds_grib_format_only_when_unset(
         def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def submit_and_wait_on_results(
-            self, dataset: str, request: dict[str, Any]
-        ) -> Any:
+        def submit(self, dataset: str, request: dict[str, Any]) -> Any:
             captured["request"] = request
-            return request
+            return SimpleNamespace(request_id="job-id", get_results=lambda: None)
 
     monkeypatch.setattr(
         "xarray_ecmwf.client_cdsapi.ecmwf.datastores.Client",
@@ -176,6 +182,30 @@ def test_submit_adds_grib_format_only_when_unset(
         {"dataset": "dummy", "variable": ["x"], "format": "netcdf"}
     )
     assert captured["request"]["format"] == "netcdf"
+
+
+def test_log_job_timings_logs_info(caplog: pytest.LogCaptureFixture) -> None:
+    created = datetime.datetime(2024, 1, 1, 12, 0, 0)
+    remote: Any = SimpleNamespace(
+        request_id="job-id", created_at=created, started_at=created, finished_at=created
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER.name):
+        log_job_timings(remote, 1)
+
+    assert caplog.records[0].levelno == logging.INFO
+
+
+def test_log_job_timings_warns_when_timings_unreadable(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # no timestamps: reading them raises AttributeError
+    remote: Any = SimpleNamespace(request_id="job-id")
+
+    with caplog.at_level(logging.INFO, logger=LOGGER.name):
+        log_job_timings(remote, 1)
+
+    assert caplog.records[0].levelno == logging.WARNING
 
 
 def test_ensure_dimensions_values_order_realigns_descending_pressure() -> None:
