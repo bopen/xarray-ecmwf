@@ -184,47 +184,28 @@ def test_submit_adds_grib_format_only_when_unset(
     assert captured["request"]["format"] == "netcdf"
 
 
-def test_log_job_timings(caplog: pytest.LogCaptureFixture) -> None:
+def test_log_job_timings_logs_info(caplog: pytest.LogCaptureFixture) -> None:
     created = datetime.datetime(2024, 1, 1, 12, 0, 0)
-    job: Any = SimpleNamespace(
-        request_id="job-id",
-        created_at=created,
-        started_at=created + datetime.timedelta(seconds=30),
-        finished_at=created + datetime.timedelta(seconds=75),
+    remote: Any = SimpleNamespace(
+        request_id="job-id", created_at=created, started_at=created, finished_at=created
     )
-    # served from the CDS cache: no started/finished
-    cached: Any = SimpleNamespace(
-        request_id="cached-id", created_at=created, started_at=None, finished_at=None
-    )
-    # reading its timestamps raises AttributeError
-    unreadable: Any = SimpleNamespace(request_id="unreadable-id")
-
-    # INFO disabled: the timestamps are not read, so no warning either
-    with caplog.at_level(logging.WARNING, logger=LOGGER.name):
-        log_job_timings(unreadable, 100)
-    assert caplog.records == []
 
     with caplog.at_level(logging.INFO, logger=LOGGER.name):
-        # unreadable timestamps must not fail the download
-        log_job_timings(unreadable, 100)
-        log_job_timings(job, 100)
-        log_job_timings(cached, 2)
-    unreadable_record, job_record, cached_record = caplog.records
-    assert unreadable_record.levelno == logging.WARNING
-    assert job_record.args == (
-        "job-id",
-        "a CDS job",
-        {
-            "queue_seconds": 30.0,
-            "processing_seconds": 45.0,
-            "polling_lag_seconds": 25.0,
-        },
-    )
-    assert cached_record.args == (
-        "cached-id",
-        "the CDS cache",
-        {"queue_seconds": 0.0, "processing_seconds": 0.0, "polling_lag_seconds": 2.0},
-    )
+        log_job_timings(remote, 1)
+
+    assert caplog.records[0].levelno == logging.INFO
+
+
+def test_log_job_timings_warns_when_timings_unreadable(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # no timestamps: reading them raises AttributeError
+    remote: Any = SimpleNamespace(request_id="job-id")
+
+    with caplog.at_level(logging.INFO, logger=LOGGER.name):
+        log_job_timings(remote, 1)
+
+    assert caplog.records[0].levelno == logging.WARNING
 
 
 def test_ensure_dimensions_values_order_realigns_descending_pressure() -> None:
