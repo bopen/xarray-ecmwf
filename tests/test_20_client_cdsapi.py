@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import hashlib
 import json
@@ -250,3 +251,18 @@ def test_experiment_chunks_request_one_experiment_each(tmp_path: Path) -> None:
     # the client downloads each request as JSON: each names a single experiment
     requests = [json.loads(path.read_text()) for path in tmp_path.glob("*.json")]
     assert {len(request["experiment"]) for request in requests} == {1}
+
+
+def test_dims_follow_the_data_not_the_list_of_coordinates() -> None:
+    sample = xr.Dataset(
+        {"dummy": (("latitude", "longitude"), np.zeros((2, 3)))},
+        coords={"longitude": [0.0, 1.0, 2.0], "latitude": [10.0, 0.0]},
+    )
+    dataset_cacher: Any = SimpleNamespace(
+        cached_empty_dataset=lambda request: contextlib.nullcontext(sample)
+    )
+    chunker = CdsapiRequestChunker({"variable": ["dummy"]}, {})
+
+    _, coords, *_ = chunker.get_coords_attrs_and_dtype(dataset_cacher)
+
+    assert list(coords) == ["latitude", "longitude"]

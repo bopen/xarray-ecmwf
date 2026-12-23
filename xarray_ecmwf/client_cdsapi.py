@@ -221,8 +221,8 @@ class CdsapiRequestChunker:
                 elif name in da.dims:
                     assert isinstance(name, str)
                     coords[name] = da.coords[name]
-            for name in da.coords:  # type: ignore
-                if name not in coords and name in da.dims:
+            for name in da.dims:  # type: ignore
+                if name not in coords and name in da.coords:
                     assert isinstance(name, str)
                     coords[name] = da.coords[name]
             self.dims = list(coords)
