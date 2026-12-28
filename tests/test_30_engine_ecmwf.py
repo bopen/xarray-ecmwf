@@ -96,6 +96,47 @@ def test_cached_empty_dataset_keeps_the_sample_saved_first(
     assert len([name for name in os.listdir(tmp_path) if ".zarr" in name]) == 1
 
 
+# a GRIB with one date and two steps, as cfgrib opens it: valid_time(step) is
+#   encoded as float seconds, so a missing value reads as NaT
+def open_two_steps(path: str, **kwargs: Any) -> xr.Dataset:
+    time = np.datetime64("2024-01-01T00", "ns")
+    step = np.array([0, 6], dtype="timedelta64[h]").astype("timedelta64[ns]")
+    valid_time = xr.Variable(
+        "step",
+        time + step,
+        encoding={"dtype": "float64", "units": "seconds since 1970-01-01T00:00:00"},
+    )
+    return xr.Dataset(
+        {"t2m": (("step", "latitude", "longitude"), np.zeros((2, 2, 3)))},
+        coords={
+            "time": time,
+            "step": step,
+            "valid_time": valid_time,
+            "latitude": [10.0, 0.0],
+            "longitude": [0.0, 1.0, 2.0],
+        },
+    )
+
+
+# the sample holds the values of the index and 0-d coords only
+def test_open_dataset_coords_hold_the_values_of_the_data_file(
+    tmp_path: Path,
+) -> None:
+    ds = xr.open_dataset(
+        REQUEST,
+        engine="ecmwf",
+        request_client_class=DummyClient,
+        cache_kwargs={"cache_folder": str(tmp_path)},
+        open_dataset=open_two_steps,
+    )
+
+    data_file = open_two_steps("")
+    for name, coord in ds.coords.items():
+        np.testing.assert_array_equal(coord.values, data_file[name].values, str(name))
+    # valid_time(step) is dropped, the scalar time is kept
+    assert set(ds.coords) == {"time", "step", "latitude", "longitude"}
+
+
 def test_robust_save_to_file_removes_a_folder_it_failed_to_write(
     tmp_path: Path,
 ) -> None:

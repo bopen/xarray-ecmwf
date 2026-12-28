@@ -227,7 +227,17 @@ class DatasetCacher:
                         robust_save_to_file(
                             functools.partial(read_ds.to_zarr, compute=False), (), path
                         )
-        yield xr.open_dataset(path, engine="zarr")
+        sample = xr.open_dataset(path, engine="zarr")
+        # chunk() keeps index and 0-d variables in memory, so compute=False writes
+        #   their values. The other coords, e.g. valid_time(step), are only declared
+        #   and read as their fill value, NaT for cfgrib times: drop them, also
+        #   from samples saved before
+        declared_only = [
+            name
+            for name, coord in sample.coords.items()
+            if coord.ndim and name not in sample.dims
+        ]
+        yield sample.drop_vars(declared_only)
 
 
 class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
