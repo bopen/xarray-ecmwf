@@ -256,6 +256,9 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
                 )
         request_client_class = request_client_class or SUPPORTED_CLIENTS[client]
         request_chunker_class = SUPPORTED_CHUNKERS[chunker]
+        # time_dims is an option of cfgrib: the names of the dates in the data files
+        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
+        time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
 
         request_client = request_client_class(client_kwargs)
         request_chunker = request_chunker_class(
@@ -314,9 +317,7 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
         dataset = xr.Dataset(data_vars, coords, attrs)
         # the dates are in time. cfgrib adds valid_time next to it, but here it can be
         #   empty, or hold the date of the first request chunk for all of them. It stays
-        #   when the user asks for it with time_dims, an option of cfgrib
-        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
-        time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
+        #   when the user asks for it with time_dims
         if "time" in dataset.coords and "valid_time" not in [*time_dims, *dataset.dims]:
             dataset = dataset.drop_vars("valid_time", errors="ignore")
         return dataset

@@ -102,7 +102,7 @@ GRIB = xr.Dataset(
     {"t": (("time", "latitude"), np.zeros((2, 2)))},
     {"time": DATES, "valid_time": ("time", DATES), "latitude": [10.0, 0.0]},
 )
-ASKED_FOR = {"time_dims": ["valid_time"]}
+ASKED_FOR = {"time_dims": ["time", "valid_time"]}
 
 
 @pytest.mark.parametrize(
@@ -115,9 +115,13 @@ ASKED_FOR = {"time_dims": ["valid_time"]}
         # a single date: valid_time was a copy of time
         (GRIB.isel(time=0), {}, {"time"}),
         # valid_time stays when it is asked for, the only date or the dimension
-        (GRIB, {"open_dataset_kwargs": ASKED_FOR}, {"valid_time", "time"}),
         (
-            GRIB,
+            GRIB.isel(time=0),
+            {"open_dataset_kwargs": ASKED_FOR},
+            {"valid_time", "time"},
+        ),
+        (
+            GRIB.isel(time=0),
             {"open_dataset_kwargs": {"backend_kwargs": ASKED_FOR}},
             {"valid_time", "time"},
         ),
