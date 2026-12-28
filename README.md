@@ -116,7 +116,7 @@ The dates are in `time`. To have them in `valid_time`, pass `time_dims`, an opti
 
 ```
 
-Not for forecasts: there the dates you ask for are when the forecast starts, so they must stay in `time`.
+Don't use it for a forecast split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
 
 ## License
 
