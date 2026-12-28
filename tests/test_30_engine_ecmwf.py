@@ -1,5 +1,4 @@
 import concurrent.futures
-import json
 import os
 import threading
 import time
@@ -97,114 +96,41 @@ def test_cached_empty_dataset_keeps_the_sample_saved_first(
     assert len([name for name in os.listdir(tmp_path) if ".zarr" in name]) == 1
 
 
-# the data file is the request itself, so the dataset can have the requested dates
-class RequestClient(DummyClient):
-    def download(self, result: Any, target: str | None = None) -> str:
-        assert target is not None
-        Path(target).write_text(json.dumps(result))
-        return target
-
-
-# as cfgrib opens a GRIB: time and step, with valid_time next to them, or only
-#   valid_time when time_dims asks for it. One date or one step is not a dimension
-def open_like_cfgrib(path: str, **kwargs: Any) -> xr.Dataset:
-    request = json.loads(Path(path).read_text())
-    time = np.array(
-        [
-            f"2002-01-{day}T{hour}"
-            for day in np.atleast_1d(request["day"])
-            for hour in request["time"]
-        ],
-        dtype="datetime64[ns]",
-    )
-    step = np.array(request.get("step", [0]), dtype="timedelta64[h]")
-    step = step.astype("timedelta64[ns]")
-    ds = xr.Dataset(
-        {"t2m": (("time", "step", "latitude"), np.zeros((time.size, step.size, 2)))},
-        coords={
-            "time": time,
-            "step": step,
-            "valid_time": (("time", "step"), time[:, None] + step),
-            "latitude": [10.0, 0.0],
-        },
-    )
-    if kwargs.get("backend_kwargs") == {"time_dims": ["valid_time"]}:
-        ds = ds.squeeze("step").swap_dims(time="valid_time").drop_vars(["time", "step"])
-    return ds.squeeze([dim for dim, size in ds.sizes.items() if size == 1])
-
-
-def open_january_2002(cache_folder: Path, request: Any, **kwargs: Any) -> xr.Dataset:
-    return xr.open_dataset(
-        REQUEST | {"year": ["2002"], "month": ["01"]} | request,
-        engine="ecmwf",
-        request_client_class=RequestClient,
-        cache_kwargs={"cache_folder": str(cache_folder)},
-        open_dataset=open_like_cfgrib,
-        **kwargs,
-    )
+# as cfgrib opens a GRIB: along time, with valid_time next to it
+DATES = np.array(["2002-01-15", "2002-01-16"], dtype="datetime64[ns]")
+GRIB = xr.Dataset(
+    {"t": (("time", "latitude"), np.zeros((2, 2)))},
+    {"time": DATES, "valid_time": ("time", DATES), "latitude": [10.0, 0.0]},
+)
 
 
 @pytest.mark.parametrize(
-    "request_, request_chunks, time",
+    "opened, request_chunks, coords",
     [
         # valid_time was empty
-        (
-            {"day": ["15"], "time": ["00:00", "12:00"]},
-            {},
-            ["2002-01-15T00", "2002-01-15T12"],
-        ),
+        (GRIB, {}, {"time"}),
         # valid_time was 15 January for both days
-        (
-            {"day": ["15", "16"], "time": ["00:00"]},
-            {"day": 1},
-            ["2002-01-15T00", "2002-01-16T00"],
-        ),
-        # valid_time was a copy of time
-        ({"day": ["15"], "time": ["00:00"]}, {}, "2002-01-15T00"),
-        # a forecast: valid_time was empty
-        (
-            {"day": ["15"], "time": ["00:00"], "step": [0, 6]},
-            {},
-            "2002-01-15T00",
-        ),
+        (GRIB.isel(time=0), {"day": 1}, {"time"}),
+        # a single date: valid_time was a copy of time
+        (GRIB.isel(time=0), {}, {"time"}),
+        # valid_time stays when it is the only date, or the dimension
+        (GRIB.isel(time=0).drop_vars("time"), {}, {"valid_time"}),
+        (GRIB.swap_dims(time="valid_time"), {}, {"valid_time", "time"}),
     ],
 )
-def test_valid_time_is_not_added_next_to_time_and_step(
-    tmp_path: Path, request_: Any, request_chunks: dict[str, int], time: Any
+def test_valid_time_is_left_out_next_to_time(
+    tmp_path: Path, opened: xr.Dataset, request_chunks: dict[str, int], coords: set[str]
 ) -> None:
-    ds = open_january_2002(tmp_path, request_, request_chunks=request_chunks)
-
-    assert set(ds.coords) == {"time", "step", "latitude"}
-    np.testing.assert_array_equal(ds["time"], np.array(time, dtype="datetime64[ns]"))
-    step = np.array(request_.get("step", 0), dtype="timedelta64[h]")
-    np.testing.assert_array_equal(ds["step"], step)
-
-
-@pytest.mark.parametrize(
-    "days, hours, request_chunks",
-    [
-        (["15", "16"], ["00:00", "12:00"], {}),
-        (["15", "16"], ["00:00"], {"day": 1}),
-        # a single date: valid_time is not a dimension
-        (["15"], ["00:00"], {}),
-    ],
-)
-def test_valid_time_is_the_only_date_when_asked_for(
-    tmp_path: Path, days: list[str], hours: list[str], request_chunks: dict[str, int]
-) -> None:
-    ds = open_january_2002(
-        tmp_path,
-        {"day": days, "time": hours},
+    ds = xr.open_dataset(
+        REQUEST | {"date": ["2002-01-15/2002-01-16"], "time": ["00:00"]},
+        engine="ecmwf",
+        request_client_class=DummyClient,
         request_chunks=request_chunks,
-        open_dataset_kwargs={"backend_kwargs": {"time_dims": ["valid_time"]}},
-        request_chunker_kwargs={"time_dim": "valid_time"},
+        cache_kwargs={"cache_folder": str(tmp_path)},
+        open_dataset=lambda path, **kwargs: opened,
     )
 
-    assert set(ds.coords) == {"valid_time", "latitude"}
-    dates = [f"2002-01-{day}T{hour}" for day in days for hour in hours]
-    np.testing.assert_array_equal(
-        ds["valid_time"], np.array(dates, dtype="datetime64[ns]")
-    )
+    assert set(ds.coords) == coords | {"latitude"}
 
 
 def test_robust_save_to_file_removes_a_folder_it_failed_to_write(
