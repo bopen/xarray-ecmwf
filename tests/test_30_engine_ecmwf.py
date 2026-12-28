@@ -475,7 +475,7 @@ def hours_of_january(dates: Any) -> Any:
 # as cfgrib opens a GRIB: along time and step, with valid_time next to them, or along the
 #   time_dims asked for. The value of each field is the hour of January it describes
 def fields_as_cfgrib(time: Any, step: Any, kwargs: dict[str, Any]) -> xr.Dataset:
-    kwargs = kwargs | kwargs.get("backend_kwargs", {})
+    kwargs = kwargs | (kwargs.get("backend_kwargs") or {})
     time_dims = kwargs.get("time_dims", ["time", "step"])
     fields = pd.DataFrame({"time": time, "step": step, "valid_time": time + step})
     fields["tp"] = hours_of_january(time + step)
@@ -486,9 +486,11 @@ def fields_as_cfgrib(time: Any, step: Any, kwargs: dict[str, Any]) -> xr.Dataset
     return ds.squeeze([dim for dim in time_dims if ds.sizes[dim] == 1])
 
 
-# ERA5 precipitation comes from forecasts started at 06:00 and 18:00, 1 to 12 hours before
+# ERA5 precipitation comes from forecasts started at 06:00 and 18:00, 1 to 12 hours before.
+#   Here the first forecast is the one of 1 January at 06:00
 def open_precipitation(path: str, **kwargs: Any) -> xr.Dataset:
     dates = read_dates(path)
+    dates = dates[dates > pd.Timestamp("2002-01-01T06")]
     step = pd.to_timedelta((dates.hour - 7) % 12 + 1, unit="h")
     return fields_as_cfgrib(dates - step, step, kwargs)
 
@@ -566,3 +568,189 @@ def test_schema_files_are_the_same_in_every_run(tmp_path: Path) -> None:
         open_request(tmp_path, TWO_DAYS, open_dataset_kwargs=kwargs)
 
     assert len(list(tmp_path.glob("*.zarr"))) == 1
+
+
+# time must hold the dates asked for, also when the data file has other ones
+
+ALL_HOURS = [f"{hour:02}:00" for hour in range(24)]
+
+
+@pytest.mark.parametrize("request_chunks", [{}, {"day": 1}])
+@pytest.mark.parametrize("hours", [["00:00"], ["00:00", "12:00"], ALL_HOURS])
+@pytest.mark.parametrize("days", [["15"], ["15", "16"]])
+def test_time_holds_the_dates_asked_for(
+    tmp_path: Path, days: list[str], hours: list[str], request_chunks: dict[str, int]
+) -> None:
+    request = {"day": days, "time": hours}
+
+    ds = open_request(tmp_path, request, request_chunks=request_chunks)
+
+    dates = pd.DatetimeIndex(
+        [f"2002-01-{day}T{hour}" for day in days for hour in hours]
+    )
+    np.testing.assert_array_equal(np.atleast_1d(ds["time"]), dates)
+    assert "step" not in ds.coords
+    tp = ds["tp"].isel(latitude=0)
+    np.testing.assert_array_equal(np.atleast_1d(tp), hours_of_january(dates))
+
+
+@pytest.mark.parametrize(
+    "request_chunks, hours",
+    # a short first request chunk is filled with missing values
+    [({}, [18, 30, 42]), ({"day": 1}, [np.nan, 18, 30, 42])],
+)
+def test_time_holds_the_dates_asked_for_where_the_dataset_starts(
+    tmp_path: Path, request_chunks: dict[str, int], hours: list[float]
+) -> None:
+    # there is no precipitation for 1 January at 06:00
+    request = {"day": ["01", "02"], "time": ["06:00", "18:00"]}
+
+    ds = open_request(tmp_path, request, request_chunks=request_chunks)
+
+    dates = ["2002-01-01T06", "2002-01-01T18", "2002-01-02T06", "2002-01-02T18"]
+    np.testing.assert_array_equal(ds["time"], pd.DatetimeIndex(dates[-len(hours) :]))
+    assert "step" not in ds.coords
+    np.testing.assert_array_equal(ds["tp"].isel(latitude=0), hours)
+
+
+# time is already the date asked for, or time + step isn't
+@pytest.mark.parametrize(
+    "client, request_, time, step",
+    [
+        # temperature: the step is 0
+        (
+            "cdsapi",
+            {"day": ["15"], "time": ["00:00", "12:00"]},
+            ["2002-01-15T00", "2002-01-15T12"],
+            [0, 0],
+        ),
+        # an average of the Climate DT over an hour: time is the date asked for. The one
+        #   of 02:00 is missing
+        (
+            "polytope",
+            {"day": ["15"], "time": ["00:00", "01:00", "02:00"]},
+            ["2002-01-15T00", "2002-01-15T01"],
+            [1, 1],
+        ),
+        # an average over the hour that starts at the date asked for: the last one ends at
+        #   03:00, and that date was not asked for
+        (
+            "cdsapi",
+            {"day": ["15"], "time": ["00:00", "01:00", "02:00"]},
+            ["2002-01-15T00", "2002-01-15T01", "2002-01-15T02"],
+            [1, 1, 1],
+        ),
+        # a monthly mean by hour of day: midnight is the one of 2 January
+        ("cdsapi", {"day": ["01"], "time": ["00:00"]}, ["2002-01-01T18"], [6]),
+        # a forecast: time is when it started. The one of 12:00 is missing
+        (
+            "cdsapi",
+            {"day": ["15"], "time": ["00:00", "12:00"], "step": [0, 12]},
+            ["2002-01-15T00", "2002-01-15T00"],
+            [0, 12],
+        ),
+    ],
+)
+def test_time_and_step_of_the_data_file_are_kept(
+    tmp_path: Path,
+    client: str,
+    request_: dict[str, Any],
+    time: list[str],
+    step: list[int],
+) -> None:
+    def open_fields(path: str, **kwargs: Any) -> xr.Dataset:
+        return fields_as_cfgrib(
+            pd.DatetimeIndex(time), pd.to_timedelta(step, unit="h"), kwargs
+        )
+
+    ds = open_request(tmp_path, request_, open_fields, client=client)
+
+    assert set(np.atleast_1d(ds["time"])) == set(pd.DatetimeIndex(time).values)
+    assert set(np.atleast_1d(ds["step"])) == set(pd.to_timedelta(step, unit="h").values)
+
+
+def open_without_valid_time(path: str, **kwargs: Any) -> xr.Dataset:
+    if "time_dims" in kwargs:
+        raise TypeError("cfgrib can't read hour 24")
+    return open_precipitation(path, **kwargs)
+
+
+def open_ignoring_the_options(path: str, **kwargs: Any) -> xr.Dataset:
+    return open_precipitation(path)
+
+
+def open_using_the_step(path: str, **kwargs: Any) -> xr.Dataset:
+    ds = open_precipitation(path, **kwargs)
+    return ds.assign_attrs(step=str(ds["step"].values))
+
+
+@pytest.mark.parametrize(
+    "open_dataset",
+    [open_without_valid_time, open_ignoring_the_options, open_using_the_step],
+)
+def test_time_and_step_are_kept_if_the_file_does_not_open_by_valid_time(
+    tmp_path: Path, open_dataset: Any
+) -> None:
+    ds = open_request(tmp_path, TWO_DAYS, open_dataset)
+
+    assert ds["time"][0] == np.datetime64("2002-01-14T18")
+    assert ds["step"] == np.timedelta64(6, "h")
+
+
+def test_a_disk_error_leaves_no_schema_file_with_other_dates(tmp_path: Path) -> None:
+    def open_with_disk_error(path: str, **kwargs: Any) -> xr.Dataset:
+        if "time_dims" in kwargs:
+            raise OSError("disk error")
+        return open_precipitation(path, **kwargs)
+
+    with pytest.raises(OSError, match="disk error"):
+        open_request(tmp_path, TWO_DAYS, open_with_disk_error)
+
+    assert list(tmp_path.glob("*.zarr")) == []
+
+
+def test_backend_kwargs_can_be_none(tmp_path: Path) -> None:
+    ds = open_request(tmp_path, TWO_DAYS, open_dataset_kwargs={"backend_kwargs": None})
+
+    assert ds["time"][0] == np.datetime64("2002-01-15T00")
+
+
+@pytest.mark.parametrize(
+    "open_dataset_kwargs",
+    [
+        {"time_dims": ["time", "step"]},
+        {"backend_kwargs": {"time_dims": ["time", "step"]}},
+        # time_dims is an option of cfgrib: other engines fail on it
+        {"engine": "h5netcdf"},
+    ],
+)
+def test_the_user_can_have_time_and_step_of_the_data_file(
+    tmp_path: Path, open_dataset_kwargs: dict[str, Any]
+) -> None:
+    ds = open_request(tmp_path, TWO_DAYS, open_dataset_kwargs=open_dataset_kwargs)
+
+    assert ds["time"][0] == np.datetime64("2002-01-14T18")
+    assert ds["step"] == np.timedelta64(6, "h")
+
+
+# without merge_date_time there is one time per day, and the hours are in step
+def test_without_merge_date_time_step_holds_the_hours(tmp_path: Path) -> None:
+    def open_era5_land(path: str, **kwargs: Any) -> xr.Dataset:
+        # ERA5-Land precipitation comes from one forecast a day, started at 00:00
+        dates = read_dates(path)
+        return fields_as_cfgrib(dates.normalize(), dates - dates.normalize(), kwargs)
+
+    ds = open_request(
+        tmp_path,
+        {"day": ["15", "16"], "time": ["01:00", "02:00", "03:00"]},
+        open_era5_land,
+        request_chunks={"day": 1},
+        request_chunker_kwargs={"merge_date_time": False},
+    )
+
+    days = pd.DatetimeIndex(["2002-01-15", "2002-01-16"])
+    np.testing.assert_array_equal(ds["time"], days)
+    np.testing.assert_array_equal(ds["step"], pd.to_timedelta([1, 2, 3], unit="h"))
+    np.testing.assert_array_equal(
+        ds["tp"].isel(latitude=0), [[337, 338, 339], [361, 362, 363]]
+    )

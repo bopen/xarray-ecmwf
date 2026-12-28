@@ -55,6 +55,29 @@ Attributes:
 
 ```
 
+## Dates
+
+`time` holds the dates you ask for, also for precipitation and the other variables that ERA5 takes from short forecasts. In the GRIB file the precipitation of 15 January at 00:00 has 14 January 18:00 in `time`, when the forecast started, and 6 hours in `step`. xarray-ecmwf adds them up: `time` is 15 January 00:00, and there is no `step`.
+
+It doesn't add them up for:
+
+- forecasts, i.e. requests with a `step` or a lead time: `time` is when the forecast started;
+- polytope and ECMWF Open Data: the date you ask for is already the `time` of the file;
+- monthly means and other data whose `time` plus `step` is not a date you asked for;
+- data opened with `time_dims`, the option of cfgrib to choose the dates, or with an `open_dataset` function of your own that needs `step`.
+
+cfgrib calls the sum of the two `valid_time`. To have a `valid_time` dimension instead of `time`, pass both options:
+
+```python
+>>> ds = xr.open_dataset(
+...     request,
+...     engine="ecmwf",
+...     open_dataset_kwargs={"backend_kwargs": {"time_dims": ["valid_time"]}},
+...     request_chunker_kwargs={"time_dim": "valid_time"},
+... )  # doctest: +SKIP
+
+```
+
 ## Cache options
 
 xarray-ecmwf keeps two kinds of files in its cache folder:
