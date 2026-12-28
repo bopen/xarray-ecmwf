@@ -313,7 +313,10 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
 
         dataset = xr.Dataset(data_vars, coords, attrs)
         # the dates are in time. cfgrib adds valid_time next to it, but here it can be
-        #   empty, or hold the date of the first request chunk for all of them
-        if "time" in dataset.coords and "valid_time" not in dataset.dims:
+        #   empty, or hold the date of the first request chunk for all of them. It stays
+        #   when the user asks for it with time_dims, an option of cfgrib
+        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
+        time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
+        if "time" in dataset.coords and "valid_time" not in [*time_dims, *dataset.dims]:
             dataset = dataset.drop_vars("valid_time", errors="ignore")
         return dataset
