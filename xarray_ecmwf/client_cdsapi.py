@@ -166,6 +166,13 @@ class CdsapiRequestChunker:
                 override_time = {}
                 if self.merge_date_time is False:
                     override_time["time"] = ["00:00"]
+                if self.force_end_date is not None and "year" in self.request:
+                    # force_end_date drops the last dates, so they must be in order
+                    self.request = self.request | {
+                        key: sorted(self.request[key])
+                        for key in ["year", "month", "day", "time"]
+                        if key not in override_time
+                    }
                 (
                     time,
                     time_chunk,

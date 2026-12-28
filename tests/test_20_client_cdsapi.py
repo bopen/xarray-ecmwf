@@ -81,7 +81,8 @@ def open_missing_first_step(path: str, **kwargs: Any) -> xr.Dataset:
     time = pd.DatetimeIndex(
         [f"{day:%Y-%m-%d} {hour}" for day in days for hour in request["time"]]
     )
-    time = time[time >= DATASET_START]
+    # in order, as cfgrib gives them
+    time = time[time >= DATASET_START].sort_values()
     hours = (time - pd.Timestamp("1950-01-01")) / pd.Timedelta("1h")
     values = np.broadcast_to(hours.to_numpy()[:, None, None], (len(time), 2, 3))
     return xr.Dataset(
@@ -104,6 +105,7 @@ def open_dummy_dataset(
     request_chunks: dict[str, int],
     cache_folder: Path,
     open_dataset: Any = open_missing_first_step,
+    force_end_date: str | None = None,
 ) -> xr.Dataset:
     return xr.open_dataset(
         request,
@@ -113,6 +115,7 @@ def open_dummy_dataset(
         open_dataset=open_dataset,
         # keep the data files: a test reads the requests they hold
         cache_kwargs={"cache_folder": str(cache_folder), "data_files": "keep"},
+        request_chunker_kwargs={"force_end_date": force_end_date},
         chunks={},
     )
 
@@ -233,6 +236,29 @@ def test_ensure_dimensions_values_order_realigns_descending_pressure() -> None:
 
     assert list(aligned.isobaricInhPa.values) == [1, 2]
     assert np.array_equal(aligned.values, np.array([[3.0, 4.0], [1.0, 2.0]]))
+
+
+# force_end_date drops the last dates. When the lists were not in order it dropped other
+#   dates too, and the values left could be under the wrong ones
+@pytest.mark.parametrize(
+    "lists",
+    [
+        {"time": ["12:00", "00:00"]},
+        {"year": ["1951", "1950"], "month": ["02", "01"], "day": ["03", "02"]},
+    ],
+)
+def test_force_end_date_with_lists_not_in_order(
+    tmp_path: Path, lists: dict[str, list[str]]
+) -> None:
+    in_order = {"month": ["01"], "day": ["02", "03"], "time": ["00:00", "12:00"]}
+    request = YMD_REQUEST | in_order | lists
+
+    ds = open_dummy_dataset(request, {"year": 1}, tmp_path, force_end_date="1950-01-03")
+
+    res = ds["dummy"].isel(latitude=0, longitude=0)
+    dates = pd.date_range("1950-01-02 00:00", "1950-01-03 00:00", freq="12h")
+    assert np.array_equal(res["time"], dates)
+    assert np.array_equal(res, [24, 36, 48])
 
 
 def test_experiment_chunks_request_one_experiment_each(tmp_path: Path) -> None:
