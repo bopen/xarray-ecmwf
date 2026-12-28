@@ -104,6 +104,7 @@ def open_dummy_dataset(
     request_chunks: dict[str, int],
     cache_folder: Path,
     open_dataset: Any = open_missing_first_step,
+    force_end_date: str | None = None,
 ) -> xr.Dataset:
     return xr.open_dataset(
         request,
@@ -113,6 +114,7 @@ def open_dummy_dataset(
         open_dataset=open_dataset,
         # keep the data files: a test reads the requests they hold
         cache_kwargs={"cache_folder": str(cache_folder), "data_files": "keep"},
+        request_chunker_kwargs={"force_end_date": force_end_date},
         chunks={},
     )
 
@@ -155,6 +157,23 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
     # 1950-02-01 is 744 hours after 1950-01-01
     expected = [np.nan, 1, 2, 24, 25, 26, 744, 745, 746, 768, 769, 770]
     assert np.array_equal(res, expected, equal_nan=True)
+
+
+# without request_chunks the whole request is one chunk. When the dates were fewer than the
+#   keys of the request, all the values were NaN. When they were more, there were several
+#   chunks, and each one downloaded the whole request again
+@pytest.mark.parametrize("n_days", [3, 30])
+def test_force_end_date_without_request_chunks_makes_one_chunk(
+    tmp_path: Path, n_days: int
+) -> None:
+    days = [f"{day:02}" for day in range(2, 2 + n_days)]
+    request = YMD_REQUEST | {"month": ["01"], "day": days, "time": ["00:00"]}
+
+    ds = open_dummy_dataset(request, {}, tmp_path, force_end_date="1950-01-31")
+
+    assert ds.chunksizes["time"] == (n_days,)
+    res = ds["dummy"].isel(latitude=0, longitude=0).values
+    assert np.array_equal(res, 24 * np.arange(1, 1 + n_days))
 
 
 def test_submit_adds_grib_format_only_when_unset(

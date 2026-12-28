@@ -178,7 +178,8 @@ def build_chunk_ymd_requests(
 ]:
     time_chunk_keys = list(set(request_chunks).intersection(["month", "day", "year"]))
     if len(time_chunk_keys) == 0:
-        return build_ymd_coordinates_request(request), len(request), [(0, {})]
+        time = build_ymd_coordinates_request(request)
+        return time, len(time), [(0, {})]
 
     assert len(time_chunk_keys) == 1
     time_chunk_key = time_chunk_keys[0]
