@@ -5,6 +5,7 @@ import glob
 import hashlib
 import logging
 import os
+import re
 import shutil
 import socket
 import uuid
@@ -135,6 +136,7 @@ class DatasetCacher:
         default="delete", validator=attrs.validators.in_(["keep", "delete", "refresh"])
     )
     cache_folder: str = "./.xarray-ecmwf-cache"
+    open_dataset_kwargs: dict[str, Any] = attrs.field(factory=dict)
 
     def request_data_file(self, request: dict[str, Any]) -> tuple[Any, str]:
         # asks the provider: returns the result to download, and where the data
@@ -187,7 +189,7 @@ class DatasetCacher:
         # a private copy, unless a refresh links it into the cache
         delete_after = self.data_files != "keep"
         try:
-            ds = self.open_dataset(read_path)
+            ds = self.open_dataset(read_path, **self.open_dataset_kwargs)
             LOGGER.debug("request: %r ->\n%r", request, list(ds.data_vars.values())[0])
             yield ds
             if self.data_files == "refresh":
@@ -206,9 +208,13 @@ class DatasetCacher:
     def cached_empty_dataset(self, request: dict[str, Any]) -> Iterator[xr.Dataset]:
         LOGGER.info(f"cached_empty_dataset {request}")
         request_stable = {k: v for k, v in request.items() if k != "download_format"}
-        filename = (
-            hashlib.md5(str(request_stable).encode("utf-8")).hexdigest() + ".zarr"
-        )
+        # the same request opened in another way can have other dimensions, so it needs
+        #   its own schema file. indexpath only says where cfgrib keeps its index
+        kwargs = {k: v for k, v in self.open_dataset_kwargs.items() if k != "indexpath"}
+        key = str((request_stable, self.open_dataset, kwargs))
+        # functions and objects are printed with their address, new in every run
+        key = re.sub(r" at 0x\w+", "", key)
+        filename = hashlib.md5(key.encode("utf-8")).hexdigest() + ".zarr"
         path = os.path.join(self.cache_folder, filename)
 
         if not os.path.isdir(self.cache_folder):
@@ -270,8 +276,12 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             #   indexpath is a cfgrib option: other engines fail on it
             open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
-        open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
-        dataset_cacher = DatasetCacher(request_client, open_dataset, **cache_kwargs)
+        dataset_cacher = DatasetCacher(
+            request_client,
+            open_dataset,
+            open_dataset_kwargs=open_dataset_kwargs,
+            **cache_kwargs,
+        )
         LOGGER.info(request_chunker.get_request_dimensions())
 
         data_vars = {}

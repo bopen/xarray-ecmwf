@@ -1,4 +1,5 @@
 import concurrent.futures
+import json
 import os
 import threading
 import time
@@ -6,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
 
@@ -445,3 +447,122 @@ def test_data_files_keep_reads_share_the_cached_file(tmp_path: Path) -> None:
     client = SlowClient({})
     paths = read_concurrently(tmp_path, "keep", client, [REQUEST] * 4)
     assert set(paths) == {os.path.realpath(tmp_path / "request.grib")}
+
+
+# the data file is the request itself, saved as JSON
+class JsonClient(DummyClient):
+    def get_filename(self, result: Any) -> str:
+        return f"{result['day']}.json"
+
+    def download(self, result: Any, target: str | None = None) -> str:
+        assert target is not None
+        Path(target).write_text(json.dumps(result))
+        return target
+
+
+def read_dates(path: str) -> pd.DatetimeIndex:
+    request = json.loads(Path(path).read_text())
+    days = np.atleast_1d(request["day"])
+    return pd.DatetimeIndex(
+        [f"2002-01-{day}T{hour}" for day in days for hour in request["time"]]
+    )
+
+
+def hours_of_january(dates: Any) -> Any:
+    return (pd.DatetimeIndex(dates) - pd.Timestamp("2002-01-01")) / pd.Timedelta("1h")
+
+
+# as cfgrib opens a GRIB: along time and step, with valid_time next to them, or along the
+#   time_dims asked for. The value of each field is the hour of January it describes
+def fields_as_cfgrib(time: Any, step: Any, kwargs: dict[str, Any]) -> xr.Dataset:
+    kwargs = kwargs | kwargs.get("backend_kwargs", {})
+    time_dims = kwargs.get("time_dims", ["time", "step"])
+    fields = pd.DataFrame({"time": time, "step": step, "valid_time": time + step})
+    fields["tp"] = hours_of_january(time + step)
+    ds = fields.set_index(time_dims)[["tp"]].to_xarray()
+    ds = ds.expand_dims(latitude=[10.0, 0.0], axis=len(time_dims))
+    if time_dims == ["time", "step"]:
+        ds = ds.assign_coords(valid_time=ds["time"] + ds["step"])
+    return ds.squeeze([dim for dim in time_dims if ds.sizes[dim] == 1])
+
+
+# ERA5 precipitation comes from forecasts started at 06:00 and 18:00, 1 to 12 hours before
+def open_precipitation(path: str, **kwargs: Any) -> xr.Dataset:
+    dates = read_dates(path)
+    step = pd.to_timedelta((dates.hour - 7) % 12 + 1, unit="h")
+    return fields_as_cfgrib(dates - step, step, kwargs)
+
+
+def open_request(
+    cache_folder: Path,
+    request: dict[str, Any],
+    open_dataset: Any = open_precipitation,
+    cache_kwargs: dict[str, Any] = {},
+    **kwargs: Any,
+) -> xr.Dataset:
+    return xr.open_dataset(
+        REQUEST | {"year": ["2002"], "month": ["01"]} | request,
+        engine="ecmwf",
+        request_client_class=JsonClient,
+        cache_kwargs={"cache_folder": str(cache_folder)} | cache_kwargs,
+        open_dataset=open_dataset,
+        # one dask chunk per request chunk
+        chunks={},
+        **kwargs,
+    )
+
+
+# the schema file gives the dataset its dimensions, so it depends on how the data file is
+#   opened, not only on the request
+
+TWO_DAYS = {"day": ["15", "16"], "time": ["00:00", "12:00"]}
+VALID_TIME = {
+    "open_dataset_kwargs": {"backend_kwargs": {"time_dims": ["valid_time"]}},
+    "request_chunker_kwargs": {"time_dim": "valid_time"},
+}
+
+
+def open_one_latitude(path: str, **kwargs: Any) -> xr.Dataset:
+    return open_precipitation(path, **kwargs).isel(latitude=[0])
+
+
+@pytest.mark.parametrize(
+    "one_way, other_way",
+    [
+        ({}, VALID_TIME),
+        ({"open_dataset_kwargs": {"time_dims": ["time", "step"]}}, VALID_TIME),
+        (VALID_TIME, VALID_TIME | {"open_dataset": open_one_latitude}),
+        ({}, {"request_chunker_kwargs": {"merge_date_time": False}}),
+    ],
+)
+def test_a_request_can_be_opened_in_two_ways_with_one_cache_folder(
+    tmp_path: Path, one_way: dict[str, Any], other_way: dict[str, Any]
+) -> None:
+    # two steps of the forecast of 06:00
+    request = {"day": ["15", "16"], "time": ["07:00", "08:00"]}
+    chunks = {"day": 1}
+    open_request(tmp_path / "used", request, request_chunks=chunks, **one_way)
+
+    ds = open_request(tmp_path / "used", request, request_chunks=chunks, **other_way)
+
+    expected = open_request(
+        tmp_path / "new", request, request_chunks=chunks, **other_way
+    )
+    xr.testing.assert_identical(ds.compute(), expected.compute())
+
+
+# with data_files="keep" cfgrib saves an index: that doesn't change the dimensions
+def test_schema_files_are_the_same_for_every_data_files_option(tmp_path: Path) -> None:
+    for data_files in ["delete", "refresh", "keep"]:
+        open_request(tmp_path, TWO_DAYS, cache_kwargs={"data_files": data_files})
+
+    assert len(list(tmp_path.glob("*.zarr"))) == 1
+
+
+def test_schema_files_are_the_same_in_every_run(tmp_path: Path) -> None:
+    # like the ones of two runs, these two are printed with different addresses
+    for decode_times in [xr.coders.CFDatetimeCoder(), xr.coders.CFDatetimeCoder()]:
+        kwargs = {"decode_times": decode_times}
+        open_request(tmp_path, TWO_DAYS, open_dataset_kwargs=kwargs)
+
+    assert len(list(tmp_path.glob("*.zarr"))) == 1
