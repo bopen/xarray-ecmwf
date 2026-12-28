@@ -227,17 +227,16 @@ class DatasetCacher:
                         robust_save_to_file(
                             functools.partial(read_ds.to_zarr, compute=False), (), path
                         )
-        sample = xr.open_dataset(path, engine="zarr")
-        # chunk() keeps index and 0-d variables in memory, so compute=False writes
-        #   their values. The other coords, e.g. valid_time(step), are only declared
-        #   and read as their fill value, NaT for cfgrib times: drop them, also
-        #   from samples saved before
-        declared_only = [
+        schema = xr.open_dataset(path, engine="zarr")
+        # the schema file lists valid_time without its dates when the dimension is time:
+        #   they would all read as missing, so leave valid_time out. The same goes for
+        #   any coordinate that is neither a dimension nor a single value
+        without_values = [
             name
-            for name, coord in sample.coords.items()
-            if coord.ndim and name not in sample.dims
+            for name, coord in schema.coords.items()
+            if name not in schema.dims and coord.ndim > 0
         ]
-        yield sample.drop_vars(declared_only)
+        yield schema.drop_vars(without_values)
 
 
 class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
