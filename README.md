@@ -103,6 +103,21 @@ The option applies to requests that contain `year`. A request that uses `date` i
 
 The CDS request for a year still carries the original `month` list. The coordinate ends at the last timestamp that is not after `force_end_date`.
 
+## `time_dims`
+
+The dates are in `time`. To have them in `valid_time`, pass `time_dims`, an option of cfgrib, in `open_dataset_kwargs`:
+
+```python
+>>> ds = xr.open_dataset(
+...     request,
+...     engine="ecmwf",
+...     open_dataset_kwargs={"time_dims": ["valid_time"]},
+... )  # doctest: +SKIP
+
+```
+
+Not for forecasts: there the dates you ask for are when the forecast starts, so they must stay in `time`.
+
 ## License
 
 ```

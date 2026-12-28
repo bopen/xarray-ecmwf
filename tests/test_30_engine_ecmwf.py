@@ -212,6 +212,49 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
     assert indexpaths == [indexpath]
 
 
+# time_dims is a cfgrib option that names the dates of a data file. When a request is split
+#   the dates are built from the request, and must have the same name
+@pytest.mark.parametrize(
+    "open_dataset_kwargs, name",
+    [
+        ({"time_dims": ["time"]}, "time"),
+        ({"time_dims": ["valid_time"]}, "valid_time"),
+        ({"backend_kwargs": {"time_dims": ["valid_time"]}}, "valid_time"),
+    ],
+)
+def test_time_dims_names_also_the_dates_built_from_the_request(
+    tmp_path: Path, open_dataset_kwargs: dict[str, Any], name: str
+) -> None:
+    # the data file has the day of its request chunk
+    class OneDayClient(DummyClient):
+        def download(self, result: Any, target: str | None = None) -> str:
+            assert target is not None
+            Path(target).write_text(result["date"].split("/")[0])
+            return target
+
+    # as cfgrib opens a GRIB with one date
+    def open_one_day(path: str, **kwargs: Any) -> xr.Dataset:
+        options = kwargs | kwargs.get("backend_kwargs", {})
+        [dim] = options["time_dims"]
+        date = np.datetime64(Path(path).read_text(), "ns")
+        return xr.Dataset({"t": date.astype("float")}, {dim: date})
+
+    ds = xr.open_dataset(
+        REQUEST | {"date": ["2002-01-15/2002-01-16"], "time": ["00:00"]},
+        engine="ecmwf",
+        request_client_class=OneDayClient,
+        cache_kwargs={"cache_folder": str(tmp_path)},
+        request_chunks={"day": 1},
+        open_dataset_kwargs=open_dataset_kwargs,
+        open_dataset=open_one_day,
+        chunks={},
+    )
+
+    dates = np.array(["2002-01-15", "2002-01-16"], dtype="datetime64[ns]")
+    expected = xr.DataArray(dates.astype("float"), {name: dates}, [name])
+    xr.testing.assert_equal(ds["t"].compute(), expected)
+
+
 def test_data_files_delete_is_the_default(tmp_path: Path) -> None:
     cacher = engine_ecmwf.DatasetCacher(
         DummyClient({}), open_dummy, cache_folder=str(tmp_path)
