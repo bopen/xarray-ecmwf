@@ -104,6 +104,7 @@ def open_dummy_dataset(
     request_chunks: dict[str, int],
     cache_folder: Path,
     open_dataset: Any = open_missing_first_step,
+    force_end_date: str | None = None,
 ) -> xr.Dataset:
     return xr.open_dataset(
         request,
@@ -113,6 +114,7 @@ def open_dummy_dataset(
         open_dataset=open_dataset,
         # keep the data files: a test reads the requests they hold
         cache_kwargs={"cache_folder": str(cache_folder), "data_files": "keep"},
+        request_chunker_kwargs={"force_end_date": force_end_date},
         chunks={},
     )
 
@@ -144,6 +146,73 @@ def test_shifted_read_returns_next_step_values(tmp_path: Path) -> None:
     res = da.isel(latitude=0, longitude=0).values
 
     assert np.array_equal(res, EXPECTED[1:], equal_nan=True)
+
+
+# force_end_date cuts the first chunk but not its request: the data file has the later dates
+#   too, so it can be as long as the chunk even if its first date is missing
+@pytest.mark.parametrize("request_chunks", [{}, {"year": 1}, {"month": 1}])
+@pytest.mark.parametrize(
+    "force_end_date, expected",
+    [
+        ("1950-01-03", [np.nan, 24, 48]),
+        # the only date left is the missing one
+        ("1950-01-01", [np.nan]),
+    ],
+)
+def test_force_end_date_keeps_the_first_date_missing(
+    tmp_path: Path,
+    request_chunks: dict[str, int],
+    force_end_date: str,
+    expected: list[float],
+) -> None:
+    days = ["01", "02", "03", "04"]
+    request = YMD_REQUEST | {"month": ["01"], "day": days, "time": ["00:00"]}
+
+    ds = open_dummy_dataset(
+        request, request_chunks, tmp_path, force_end_date=force_end_date
+    )
+
+    res = ds["dummy"].isel(latitude=0, longitude=0).values
+    assert np.array_equal(res, expected, equal_nan=True)
+
+
+def open_until_3_january(path: str, **kwargs: Any) -> xr.Dataset:
+    return open_missing_first_step(path).sel(time=slice("1950-01-03"))
+
+
+# as ERA5 monthly means of precipitation, that have 06:00 when you ask for 00:00
+def open_6_hours_later(path: str, **kwargs: Any) -> xr.Dataset:
+    ds = open_missing_first_step(path)
+    return ds.assign_coords(time=ds["time"] + np.timedelta64(6, "h"))
+
+
+# these have all their first dates: nothing must be added before them
+@pytest.mark.parametrize(
+    "open_dataset, months, force_end_date, expected",
+    [
+        # the last dates are missing, e.g. not published yet
+        (open_until_3_january, ["01"], "1950-01-03", [24, 48]),
+        # the data file has other dates than the ones asked for
+        (open_6_hours_later, ["01"], "1950-01-03", [24, 48]),
+        # January comes before the first date of the first chunk, but it's another chunk
+        (open_missing_first_step, ["02", "01"], "1950-02-28", [768, 792, 24, 48]),
+    ],
+)
+def test_force_end_date_adds_no_missing_date(
+    tmp_path: Path,
+    open_dataset: Any,
+    months: list[str],
+    force_end_date: str,
+    expected: list[float],
+) -> None:
+    request = YMD_REQUEST | {"month": months, "day": ["02", "03"], "time": ["00:00"]}
+
+    ds = open_dummy_dataset(
+        request, {"month": 1}, tmp_path, open_dataset, force_end_date=force_end_date
+    )
+
+    res = ds["dummy"].isel(latitude=0, longitude=0).values
+    assert np.array_equal(res, expected)
 
 
 def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:

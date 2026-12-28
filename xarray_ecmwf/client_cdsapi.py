@@ -182,6 +182,13 @@ class CdsapiRequestChunker:
                     self.chunked_coords[self.time_dim] = xr.IndexVariable(
                         self.time_dim, time, {}
                     )
+                if self.force_end_date is not None:
+                    # the first request still asks for the dates that force_end_date cuts
+                    dates, _, requests = client_common.build_time_chunk_requests(
+                        self.request | override_time, self.request_chunks, self.time_sep
+                    )
+                    stop = requests[1][0] if len(requests) > 1 else None
+                    self.first_request_dates = dates[:stop]
         self.maybe_update_coords_and_chunk_info("leadtime_hour", "step")
         self.maybe_update_coords_and_chunk_info("step", "step")
         self.maybe_update_coords_and_chunk_info(
@@ -329,6 +336,16 @@ class CdsapiRequestChunker:
             if not isinstance(time_chunk, int):
                 time_chunk = time_chunk[0]
             missing = time_chunk - da.sizes[self.time_dim]
+            if self.force_end_date is not None:
+                # force_end_date cuts the chunk, not its request: the file has the later
+                #   dates too, so it can be as long as the chunk and still start late.
+                #   The dates asked for before its first one are missing
+                first_date = da[self.time_dim].values.min()
+                # the file can have other dates, e.g. 06:00 when 00:00 was asked for in the
+                #   ERA5 monthly means of precipitation: then only its length can tell
+                if first_date in self.first_request_dates:
+                    before = int((self.first_request_dates < first_date).sum())
+                    missing = max(missing, before)
             if missing > 0:
                 # pad before selecting, as the selection refers to the full chunk
                 da = da.pad({self.time_dim: (missing, 0)})
