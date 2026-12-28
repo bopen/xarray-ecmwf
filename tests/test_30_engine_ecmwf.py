@@ -518,10 +518,7 @@ def open_request(
 #   opened, not only on the request
 
 TWO_DAYS = {"day": ["15", "16"], "time": ["00:00", "12:00"]}
-VALID_TIME = {
-    "open_dataset_kwargs": {"backend_kwargs": {"time_dims": ["valid_time"]}},
-    "request_chunker_kwargs": {"time_dim": "valid_time"},
-}
+VALID_TIME = {"open_dataset_kwargs": {"time_dims": ["valid_time"]}}
 
 
 def open_one_latitude(path: str, **kwargs: Any) -> xr.Dataset:
@@ -542,14 +539,11 @@ def test_a_request_can_be_opened_in_two_ways_with_one_cache_folder(
 ) -> None:
     # two steps of the forecast of 06:00
     request = {"day": ["15", "16"], "time": ["07:00", "08:00"]}
-    chunks = {"day": 1}
-    open_request(tmp_path / "used", request, request_chunks=chunks, **one_way)
+    open_request(tmp_path / "used", request, **one_way)
 
-    ds = open_request(tmp_path / "used", request, request_chunks=chunks, **other_way)
+    ds = open_request(tmp_path / "used", request, **other_way)
 
-    expected = open_request(
-        tmp_path / "new", request, request_chunks=chunks, **other_way
-    )
+    expected = open_request(tmp_path / "new", request, **other_way)
     xr.testing.assert_identical(ds.compute(), expected.compute())
 
 

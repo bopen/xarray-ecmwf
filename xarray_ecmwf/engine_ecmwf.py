@@ -294,6 +294,9 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
                 )
         request_client_class = request_client_class or SUPPORTED_CLIENTS[client]
         request_chunker_class = SUPPORTED_CHUNKERS[chunker]
+        # time_dims is an option of cfgrib: the names of the dates in the data files
+        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
+        time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
 
         request_client = request_client_class(client_kwargs)
         request_chunker = request_chunker_class(
@@ -309,13 +312,12 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
         # only with CDS can the date asked for be time + step. The user can still have the
-        #   two as they are in the data file: with time_dims, an option of cfgrib, or with
-        #   merge_date_time=False, that has the hours in step
-        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
+        #   two as they are in the data file: with time_dims, or merge_date_time=False,
+        #   that has the hours in step
         time_as_requested = (
             client == "cdsapi"
             and open_dataset_kwargs["engine"] == "cfgrib"
-            and "time_dims" not in open_dataset_kwargs | backend_kwargs
+            and not time_dims
             and request_chunker_kwargs.get("merge_date_time", True)
         )
         dataset_cacher = DatasetCacher(

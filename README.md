@@ -66,18 +66,6 @@ It doesn't add them up for:
 - monthly means and other data whose `time` plus `step` is not a date you asked for;
 - data opened with `time_dims`, the option of cfgrib to choose the dates, or with an `open_dataset` function of your own that needs `step`.
 
-cfgrib calls the sum of the two `valid_time`. To have a `valid_time` dimension instead of `time`, pass both options:
-
-```python
->>> ds = xr.open_dataset(
-...     request,
-...     engine="ecmwf",
-...     open_dataset_kwargs={"backend_kwargs": {"time_dims": ["valid_time"]}},
-...     request_chunker_kwargs={"time_dim": "valid_time"},
-... )  # doctest: +SKIP
-
-```
-
 ## Cache options
 
 xarray-ecmwf keeps two kinds of files in its cache folder:
