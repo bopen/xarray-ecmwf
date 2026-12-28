@@ -176,7 +176,10 @@ class CdsapiRequestChunker:
                     self.time_sep,
                     force_end_date=self.force_end_date,
                 )
-                if self.force_end_date is not None or len(time_chunk_requests) > 1:
+                # force_end_date is only for the requests with year
+                if len(time_chunk_requests) > 1 or (
+                    self.force_end_date is not None and "year" in self.request
+                ):
                     self.chunks[self.time_dim] = time_chunk
                     self.chunk_requests[self.time_dim] = time_chunk_requests
                     self.chunked_coords[self.time_dim] = xr.IndexVariable(

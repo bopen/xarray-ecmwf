@@ -104,6 +104,7 @@ def open_dummy_dataset(
     request_chunks: dict[str, int],
     cache_folder: Path,
     open_dataset: Any = open_missing_first_step,
+    force_end_date: str | None = None,
 ) -> xr.Dataset:
     return xr.open_dataset(
         request,
@@ -113,6 +114,7 @@ def open_dummy_dataset(
         open_dataset=open_dataset,
         # keep the data files: a test reads the requests they hold
         cache_kwargs={"cache_folder": str(cache_folder), "data_files": "keep"},
+        request_chunker_kwargs={"force_end_date": force_end_date},
         chunks={},
     )
 
@@ -134,6 +136,23 @@ def test_first_chunk_read_returns_requested_steps(
     res = ds["dummy"].isel(time=time_key, latitude=0, longitude=0).values
 
     assert np.array_equal(res, EXPECTED[time_key], equal_nan=True)
+
+
+# force_end_date is only for the requests with year. It used to change these ones too: the
+#   first values were NaN, or every date downloaded the whole request again
+@pytest.mark.parametrize("request_chunks", [{"day": 5}, {}])
+def test_force_end_date_leaves_a_date_request_unchanged(
+    tmp_path: Path, request_chunks: dict[str, int]
+) -> None:
+    request = DATE_REQUEST | {"date": ["1950-01-02/1950-01-04"], "time": ["00:00"]}
+
+    ds = open_dummy_dataset(
+        request, request_chunks, tmp_path, force_end_date="1950-01-31"
+    )
+
+    assert ds.chunksizes["time"] == (3,)
+    res = ds["dummy"].isel(latitude=0, longitude=0).values
+    assert np.array_equal(res, [24, 48, 72])
 
 
 def test_shifted_read_returns_next_step_values(tmp_path: Path) -> None:
