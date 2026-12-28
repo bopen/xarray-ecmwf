@@ -227,16 +227,7 @@ class DatasetCacher:
                         robust_save_to_file(
                             functools.partial(read_ds.to_zarr, compute=False), (), path
                         )
-        schema = xr.open_dataset(path, engine="zarr")
-        # the schema file lists valid_time without its dates when the dimension is time:
-        #   they would all read as missing, so leave valid_time out. The same goes for
-        #   any coordinate that is neither a dimension nor a single value
-        without_values = [
-            name
-            for name, coord in schema.coords.items()
-            if name not in schema.dims and coord.ndim > 0
-        ]
-        yield schema.drop_vars(without_values)
+        yield xr.open_dataset(path, engine="zarr")
 
 
 class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
@@ -321,4 +312,8 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             raise latest_ex
 
         dataset = xr.Dataset(data_vars, coords, attrs)
+        # the dates are in time. cfgrib adds valid_time next to it, but here it can be
+        #   empty, or hold the date of the first request chunk for all of them
+        if "time" in dataset.coords and "valid_time" not in dataset.dims:
+            dataset = dataset.drop_vars("valid_time", errors="ignore")
         return dataset
