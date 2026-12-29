@@ -208,7 +208,7 @@ class DatasetCacher:
     def cached_empty_dataset(self, request: dict[str, Any]) -> Iterator[xr.Dataset]:
         LOGGER.info(f"cached_empty_dataset {request}")
         request_stable = {k: v for k, v in request.items() if k != "download_format"}
-        # the same request, opened in another way, has its dates under other names
+        # the same request, opened in another way, can have its dates under another name
         key = str((request_stable, self.opened_with))
         filename = hashlib.md5(key.encode("utf-8")).hexdigest() + ".zarr"
         path = os.path.join(self.cache_folder, filename)
@@ -230,6 +230,13 @@ class DatasetCacher:
                             functools.partial(read_ds.to_zarr, compute=False), (), path
                         )
         yield xr.open_dataset(path, engine="zarr")
+
+
+# in the GRIB file of the ERA5 precipitation of 15 January at 00:00, time is 14 January at
+#   18:00, when the forecast started. The date you asked for is in valid_time
+def open_by_valid_time(path: str, **kwargs: Any) -> xr.Dataset:
+    ds = xr.open_dataset(path, time_dims=["valid_time"], **kwargs)
+    return ds.rename(valid_time="time")
 
 
 class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
@@ -277,6 +284,19 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             #   indexpath is a cfgrib option: other engines fail on it
             open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
+        if (
+            client == "cdsapi"
+            and "time" in filename_or_obj
+            # in forecasts and monthly means the date you ask for is already in time
+            and not {"step", "leadtime_hour"} & set(filename_or_obj)
+            and "monthly" not in str(filename_or_obj.get("dataset"))
+            # the user didn't choose how to open the file
+            and open_dataset is xr.open_dataset
+            and open_dataset_kwargs["engine"] == "cfgrib"
+            and not time_dims
+            and request_chunker_kwargs.get("merge_date_time", True)
+        ):
+            open_dataset = open_by_valid_time
         opened_with = f"{getattr(open_dataset, '__name__', '')} {list(time_dims)}"
         open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
         dataset_cacher = DatasetCacher(

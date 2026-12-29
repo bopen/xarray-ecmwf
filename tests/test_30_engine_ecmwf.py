@@ -593,7 +593,8 @@ class JsonCfgrib(xr.backends.BackendEntrypoint):
 
 @pytest.fixture
 def json_cfgrib(monkeypatch: pytest.MonkeyPatch) -> None:
-    engines = xr.backends.list_engines() | {"cfgrib": JsonCfgrib()}
+    engines = xr.backends.list_engines()
+    engines |= {"cfgrib": JsonCfgrib(), "not-cfgrib": JsonCfgrib()}
     monkeypatch.setattr("xarray.backends.plugins.list_engines", lambda: engines)
 
 
@@ -610,6 +611,7 @@ def open_json(cache_folder: Path, request: dict[str, Any], **kwargs: Any) -> xr.
 
 TWO_DAYS = {"year": ["2002"], "month": ["01"], "day": ["15", "16"], "time": ["00:00"]}
 VALID_TIME = {"open_dataset_kwargs": {"time_dims": ["valid_time"]}}
+TIME_AND_STEP = {"open_dataset_kwargs": {"time_dims": ["time", "step"]}}
 
 
 def open_one_latitude(path: str, **kwargs: Any) -> xr.Dataset:
@@ -618,7 +620,11 @@ def open_one_latitude(path: str, **kwargs: Any) -> xr.Dataset:
 
 @pytest.mark.parametrize(
     "one_way, other_way",
-    [({}, VALID_TIME), (VALID_TIME, {}), ({"open_dataset": open_one_latitude}, {})],
+    [
+        ({}, VALID_TIME),
+        (TIME_AND_STEP, VALID_TIME),
+        ({"open_dataset": open_one_latitude}, {}),
+    ],
 )
 def test_a_request_can_be_opened_in_two_ways_with_one_cache_folder(
     json_cfgrib: None,
@@ -632,3 +638,57 @@ def test_a_request_can_be_opened_in_two_ways_with_one_cache_folder(
 
     expected = open_json(tmp_path / "new", TWO_DAYS, **other_way)
     xr.testing.assert_identical(ds.load(), expected.load())
+
+
+@pytest.mark.parametrize("request_chunks", [{}, {"day": 1}])
+@pytest.mark.parametrize("hours", [["00:00"], ["00:00", "12:00"], ["00:00", "06:00"]])
+@pytest.mark.parametrize("days", [["15"], ["15", "16"]])
+@pytest.mark.parametrize("variables", [["t2m"], ["tp"], ["t2m", "tp"]])
+def test_time_holds_the_dates_asked_for(
+    json_cfgrib: None,
+    tmp_path: Path,
+    variables: list[str],
+    days: list[str],
+    hours: list[str],
+    request_chunks: dict[str, int],
+) -> None:
+    request = TWO_DAYS | {"variable": variables, "day": days, "time": hours}
+
+    ds = open_json(tmp_path, request, request_chunks=request_chunks)
+
+    dates = pd.DatetimeIndex([f"2002-01-{d}T{h}" for d in days for h in hours])
+    np.testing.assert_array_equal(np.atleast_1d(ds["time"]), dates)
+    assert set(ds.coords) == {"time", "latitude"}
+    for name in variables:
+        values = np.atleast_1d(ds[name].isel(latitude=0))
+        np.testing.assert_array_equal(values, (dates.day - 1) * 24 + dates.hour)
+
+
+DAY = {"variable": ["tp"], "year": ["2002"], "month": ["01"], "day": ["15"]}
+HOUR = DAY | {"time": ["00:00"]}
+
+
+@pytest.mark.parametrize(
+    "request_, kwargs",
+    [
+        # forecasts, monthly means, and data without hours
+        (HOUR | {"step": [6]}, {}),
+        (HOUR | {"leadtime_hour": ["6"]}, {}),
+        (HOUR | {"dataset": "reanalysis-era5-land-monthly-means"}, {}),
+        (DAY, {}),
+        # not from CDS
+        (HOUR, {"client": "polytope"}),
+        # the user chose how to open the file
+        (HOUR, {"open_dataset": open_one_latitude}),
+        (HOUR, {"open_dataset_kwargs": {"engine": "not-cfgrib"}}),
+        (HOUR, TIME_AND_STEP),
+        (HOUR, {"request_chunker_kwargs": {"merge_date_time": False}}),
+    ],
+)
+def test_time_and_step_stay_as_in_the_data_file(
+    json_cfgrib: None, tmp_path: Path, request_: dict[str, Any], kwargs: dict[str, Any]
+) -> None:
+    ds = open_json(tmp_path, request_, **kwargs)
+
+    assert ds["time"] == np.datetime64("2002-01-14T18")
+    assert ds["step"] == np.timedelta64(6, "h")

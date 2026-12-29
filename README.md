@@ -37,7 +37,6 @@ Dimensions:     (time: 2, latitude: 721, longitude: 1440)
 Coordinates:
     number      int64 ...
   * time        (time) datetime64[ns] 2002-01-15 2002-01-15T12:00:00
-    step        timedelta64[ns] ...
     surface     float64 ...
   * latitude    (latitude) float64 90.0 89.75 89.5 89.25 ... -89.5 -89.75 -90.0
   * longitude   (longitude) float64 0.0 0.25 0.5 0.75 ... 359.2 359.5 359.8
@@ -115,7 +114,9 @@ The dates have the same name as in the data files: `time` in the GRIB files, `va
 
 ```
 
-Don't use it for a forecast split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
+The GRIB files of ERA5 precipitation have another date in `time`: for 15 January at 00:00 it is 14 January at 18:00, when the forecast started, and `step` is 6 hours. xarray-ecmwf gives you the date you asked for: `time` is 15 January at 00:00, and there is no `step`. The same goes for all the CDS requests with a `time`, except forecasts and monthly means. To have `time` and `step` as in the file, pass `"time_dims": ["time", "step"]`.
+
+Don't use `valid_time` for a forecast split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
 
 ## License
 
