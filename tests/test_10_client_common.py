@@ -314,6 +314,27 @@ def test_force_end_date_stays_when_one_chunk_remains() -> None:
     assert chunker.first_chunk_request()["year"] == ["1950"]
 
 
+@pytest.mark.parametrize("request_chunks", [{}, {"year": 1}, {"month": 1}, {"day": 1}])
+def test_lists_not_in_order_give_the_same_dates_as_sorted_lists(
+    request_chunks: dict[str, int],
+) -> None:
+    lists = {
+        "year": ["2024", "2025"],
+        "month": ["01", "02"],
+        "day": ["01", "02", "31"],
+        "time": ["00:00", "12:00"],
+    }
+    time, time_chunk, time_chunk_requests = client_common.build_time_chunk_requests(
+        lists, request_chunks, force_end_date="2025-01-02"
+    )
+    reversed_lists = {key: values[::-1] for key, values in lists.items()}
+    result = client_common.build_time_chunk_requests(
+        reversed_lists, request_chunks, force_end_date="2025-01-02"
+    )
+    assert list(result[0]) == list(time)
+    assert result[1:] == (time_chunk, time_chunk_requests)
+
+
 def test_force_end_date_before_the_first_timestamp_raises() -> None:
     with pytest.raises(ValueError, match="before the first timestamp"):
         client_common.build_time_chunk_requests(
