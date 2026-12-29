@@ -211,8 +211,10 @@ class CdsapiRequestChunker:
         self.compute_chunked_request_coords(time_dim or "time")
         sample_request = self.first_chunk_request()
         with dataset_cacher.cached_empty_dataset(sample_request) as sample_ds:
-            # some data files have their dates only in valid_time, like the NetCDF of CDS. If
-            #   they also have the start of a forecast, the dates asked for are the start
+            # the dates have different names in the data files:
+            #   - GRIB: time and valid_time
+            #   - forecasts in NetCDF: forecast_reference_time and valid_time
+            #   - ERA5 in NetCDF: only valid_time, so the dataset uses this name too
             names = {"time", "forecast_reference_time", "valid_time"}
             if time_dim is None and names & set(sample_ds.coords) == {"valid_time"}:
                 self.compute_chunked_request_coords("valid_time")
