@@ -60,7 +60,7 @@ xarray-ecmwf keeps two kinds of files in its cache folder:
 | | What they are | Kept between runs |
 |---|---|---|
 | **data files** | what comes from the data provider: GRIB, NetCDF or whatever the client writes | with `data_files: keep` |
-| **schema files** | metadata-only `.zarr` files, one per variable and way of opening it, that give the dataset its coordinates, attributes and dtype | always |
+| **schema files** | metadata-only `.zarr` files, one per variable and way of opening it (`open_dataset_kwargs` and the name of the `open_dataset` function), that give the dataset its coordinates, attributes and dtype | always |
 
 ```python
 >>> ds = xr.open_dataset(
@@ -114,9 +114,9 @@ The dates have the same name as in the data files: `time` in the GRIB files, `va
 
 ```
 
-The GRIB files of ERA5 precipitation have another date in `time`: for 15 January at 00:00 it is 14 January at 18:00, when the forecast started, and `step` is 6 hours. xarray-ecmwf gives you the date you asked for: `time` is 15 January at 00:00, and there is no `step`. The same goes for all the CDS requests with a `time`, except forecasts and monthly means. To have `time` and `step` as in the file, pass `"time_dims": ["time", "step"]`.
+Don't use it for a forecast, i.e. a request with `step` or `leadtime_hour`, split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
 
-Don't use `valid_time` for a forecast split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
+The GRIB files of ERA5 precipitation have another date in `time`: for 15 January at 00:00 it is 14 January at 18:00, and `step` is 6 hours. xarray-ecmwf gives you the date you asked for: `time` is 15 January at 00:00, and there is no `step`. It does so only for `reanalysis-era5-single-levels` and `reanalysis-era5-land`. To have `time` and `step` as in the file, pass `"time_dims": ["time", "step"]` or an `open_dataset` function of your own, and don't use `request_chunks`: a split request always has the dates you asked for.
 
 ## License
 
