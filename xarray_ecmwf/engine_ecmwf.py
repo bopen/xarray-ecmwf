@@ -2,7 +2,6 @@ import contextlib
 import errno
 import functools
 import glob
-import hashlib
 import logging
 import os
 import shutil
@@ -11,6 +10,7 @@ import uuid
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
 import attrs
+import dask.base
 import numpy as np
 import xarray as xr
 
@@ -129,7 +129,6 @@ def robust_save_to_file(
 class DatasetCacher:
     request_client: client_common.RequestClientProtocol
     open_dataset: Callable[..., xr.Dataset] = xr.open_dataset
-    open_dataset_kwargs: dict[str, Any] = attrs.field(factory=dict)
     # "keep" the data files in the cache and reuse them, "delete" a private copy
     #   after each read, or "refresh" the cached ones
     data_files: str = attrs.field(
@@ -187,13 +186,8 @@ class DatasetCacher:
 
         # a private copy, unless a refresh links it into the cache
         delete_after = self.data_files != "keep"
-        kwargs = self.open_dataset_kwargs
-        if delete_after and kwargs.get("engine") == "cfgrib":
-            # no cfgrib index for a new delete or refresh copy: keep reads write one.
-            #   indexpath is a cfgrib option: other engines fail on it
-            kwargs = kwargs | {"indexpath": ""}
         try:
-            ds = self.open_dataset(read_path, **kwargs)
+            ds = self.open_dataset(read_path)
             LOGGER.debug("request: %r ->\n%r", request, list(ds.data_vars.values())[0])
             yield ds
             if self.data_files == "refresh":
@@ -213,9 +207,7 @@ class DatasetCacher:
         LOGGER.info(f"cached_empty_dataset {request}")
         request_stable = {k: v for k, v in request.items() if k != "download_format"}
         # the same request, opened in another way, can have other coordinates
-        name = getattr(self.open_dataset, "__name__", "")
-        key = str((request_stable, name, self.open_dataset_kwargs))
-        filename = hashlib.md5(key.encode("utf-8")).hexdigest() + ".zarr"
+        filename = dask.base.tokenize(request_stable, self.open_dataset) + ".zarr"
         path = os.path.join(self.cache_folder, filename)
 
         if not os.path.isdir(self.cache_folder):
@@ -242,11 +234,10 @@ class DatasetCacher:
 DATES_IN_VALID_TIME = ["reanalysis-era5-single-levels", "reanalysis-era5-land"]
 
 
-def open_by_valid_time(
-    path: str, drop_variables: str | Iterable[str] = (), **kwargs: Any
-) -> xr.Dataset:
+def open_by_valid_time(path: str, **kwargs: Any) -> xr.Dataset:
+    # drop at the end: if the user drops valid_time, the dates must stay
+    drop_variables = kwargs.pop("drop_variables", [])
     ds = xr.open_dataset(path, time_dims=["valid_time"], **kwargs)
-    # rename first: if the user drops valid_time, the dates must stay
     return ds.rename(valid_time="time").drop_vars(drop_variables, errors="ignore")
 
 
@@ -296,10 +287,16 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             and request_chunker_kwargs.get("merge_date_time") is not False
         ):
             open_dataset = open_by_valid_time
+        if (
+            open_dataset_kwargs["engine"] == "cfgrib"
+            and cache_kwargs.get("data_files", "delete") != "keep"
+        ):
+            # no cfgrib index for a new delete or refresh copy: keep reads write one.
+            #   indexpath is a cfgrib option: other engines fail on it
+            open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
-        dataset_cacher = DatasetCacher(
-            request_client, open_dataset, open_dataset_kwargs, **cache_kwargs
-        )
+        open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
+        dataset_cacher = DatasetCacher(request_client, open_dataset, **cache_kwargs)
         LOGGER.info(request_chunker.get_request_dimensions())
 
         data_vars = {}

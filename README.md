@@ -60,7 +60,7 @@ xarray-ecmwf keeps two kinds of files in its cache folder:
 | | What they are | Kept between runs |
 |---|---|---|
 | **data files** | what comes from the data provider: GRIB, NetCDF or whatever the client writes | with `data_files: keep` |
-| **schema files** | metadata-only `.zarr` files, one per variable and way of opening it (`open_dataset_kwargs` and the name of the `open_dataset` function), that give the dataset its coordinates, attributes and dtype | always |
+| **schema files** | metadata-only `.zarr` files, one per variable and way of opening it (`open_dataset` and `open_dataset_kwargs`), that give the dataset its coordinates, attributes and dtype | always |
 
 ```python
 >>> ds = xr.open_dataset(
