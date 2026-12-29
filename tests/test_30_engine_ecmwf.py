@@ -1,4 +1,5 @@
 import concurrent.futures
+import json
 import os
 import threading
 import time
@@ -6,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
 
@@ -553,3 +555,80 @@ def test_data_files_keep_reads_share_the_cached_file(tmp_path: Path) -> None:
     client = SlowClient({})
     paths = read_concurrently(tmp_path, "keep", client, [REQUEST] * 4)
     assert set(paths) == {os.path.realpath(tmp_path / "request.grib")}
+
+
+# a data file is the request itself, saved as JSON
+class JsonClient(DummyClient):
+    def download(self, result: Any, target: str | None = None) -> str:
+        assert target is not None
+        Path(target).write_text(json.dumps(result))
+        return target
+
+
+# opens the files of JsonClient as cfgrib opens a GRIB. The temperature t2m has step 0. The
+#   precipitation tp comes from forecasts that start at 06:00 and 18:00, 1 to 12 hours
+#   before the date asked for. The value of a field is its hour of January
+class JsonCfgrib(xr.backends.BackendEntrypoint):
+    def open_dataset(  # type: ignore[override]
+        self,
+        filename_or_obj: str,
+        *,
+        drop_variables: Any = None,
+        time_dims: list[str] = ["time", "step"],
+        indexpath: str = "",
+    ) -> xr.Dataset:
+        request = json.loads(Path(filename_or_obj).read_text())
+        name = request["variable"][0]
+        days = np.atleast_1d(request.get("day", "15"))
+        hours = np.atleast_1d(request.get("time", "00:00"))
+        dates = pd.DatetimeIndex([f"2002-01-{d}T{h}" for d in days for h in hours])
+        step_hours = (dates.hour - 7) % 12 + 1 if name == "tp" else dates.hour * 0
+        step = pd.to_timedelta(step_hours, unit="h")
+        fields = pd.DataFrame({"time": dates - step, "step": step, "valid_time": dates})
+        fields[name] = (dates.day - 1) * 24 + dates.hour
+        ds = fields.set_index(time_dims)[[name]].to_xarray()
+        ds = ds.squeeze([dim for dim in time_dims if ds.sizes[dim] == 1])
+        return ds.expand_dims(latitude=[10.0, 0.0], axis=-1)
+
+
+@pytest.fixture
+def json_cfgrib(monkeypatch: pytest.MonkeyPatch) -> None:
+    engines = xr.backends.list_engines() | {"cfgrib": JsonCfgrib()}
+    monkeypatch.setattr("xarray.backends.plugins.list_engines", lambda: engines)
+
+
+def open_json(cache_folder: Path, request: dict[str, Any], **kwargs: Any) -> xr.Dataset:
+    return xr.open_dataset(
+        {"dataset": "dummy-dataset", "variable": ["t2m"]} | request,
+        engine="ecmwf",
+        request_client_class=JsonClient,
+        cache_kwargs={"cache_folder": str(cache_folder)},
+        chunks={},
+        **kwargs,
+    )
+
+
+TWO_DAYS = {"year": ["2002"], "month": ["01"], "day": ["15", "16"], "time": ["00:00"]}
+VALID_TIME = {"open_dataset_kwargs": {"time_dims": ["valid_time"]}}
+
+
+def open_one_latitude(path: str, **kwargs: Any) -> xr.Dataset:
+    return xr.open_dataset(path, **kwargs).isel(latitude=[0])
+
+
+@pytest.mark.parametrize(
+    "one_way, other_way",
+    [({}, VALID_TIME), (VALID_TIME, {}), ({"open_dataset": open_one_latitude}, {})],
+)
+def test_a_request_can_be_opened_in_two_ways_with_one_cache_folder(
+    json_cfgrib: None,
+    tmp_path: Path,
+    one_way: dict[str, Any],
+    other_way: dict[str, Any],
+) -> None:
+    open_json(tmp_path / "used", TWO_DAYS, **one_way)
+
+    ds = open_json(tmp_path / "used", TWO_DAYS, **other_way)
+
+    expected = open_json(tmp_path / "new", TWO_DAYS, **other_way)
+    xr.testing.assert_identical(ds.load(), expected.load())

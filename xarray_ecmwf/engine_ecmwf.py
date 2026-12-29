@@ -135,6 +135,8 @@ class DatasetCacher:
         default="delete", validator=attrs.validators.in_(["keep", "delete", "refresh"])
     )
     cache_folder: str = "./.xarray-ecmwf-cache"
+    # how open_dataset opens the data files: the names of the dates depend on it
+    opened_with: str = ""
 
     def request_data_file(self, request: dict[str, Any]) -> tuple[Any, str]:
         # asks the provider: returns the result to download, and where the data
@@ -206,9 +208,9 @@ class DatasetCacher:
     def cached_empty_dataset(self, request: dict[str, Any]) -> Iterator[xr.Dataset]:
         LOGGER.info(f"cached_empty_dataset {request}")
         request_stable = {k: v for k, v in request.items() if k != "download_format"}
-        filename = (
-            hashlib.md5(str(request_stable).encode("utf-8")).hexdigest() + ".zarr"
-        )
+        # the same request, opened in another way, has its dates under other names
+        key = str((request_stable, self.opened_with))
+        filename = hashlib.md5(key.encode("utf-8")).hexdigest() + ".zarr"
         path = os.path.join(self.cache_folder, filename)
 
         if not os.path.isdir(self.cache_folder):
@@ -275,8 +277,11 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             #   indexpath is a cfgrib option: other engines fail on it
             open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
+        opened_with = f"{getattr(open_dataset, '__name__', '')} {list(time_dims)}"
         open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
-        dataset_cacher = DatasetCacher(request_client, open_dataset, **cache_kwargs)
+        dataset_cacher = DatasetCacher(
+            request_client, open_dataset, opened_with=opened_with, **cache_kwargs
+        )
         LOGGER.info(request_chunker.get_request_dimensions())
 
         data_vars = {}
