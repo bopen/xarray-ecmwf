@@ -306,12 +306,11 @@ def test_force_end_date_stays_when_one_chunk_remains() -> None:
             "time": ["00:00"],
         },
         request_chunks={"year": 1},
-        time_dim="valid_time",
         force_end_date="1950-08-17",
     )
-    valid_time = chunker.compute_chunked_request_coords()["valid_time"]
-    assert valid_time.size == 8
-    assert valid_time.values[-1] == np.datetime64("1950-08-01T00:00", "ns")
+    time = chunker.compute_chunked_request_coords()["time"]
+    assert time.size == 8
+    assert time.values[-1] == np.datetime64("1950-08-01T00:00", "ns")
     assert chunker.first_chunk_request()["year"] == ["1950"]
 
 

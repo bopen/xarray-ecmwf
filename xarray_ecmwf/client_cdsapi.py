@@ -104,7 +104,6 @@ class CdsapiRequestChunker:
     request: dict[str, Any]
     request_chunks: dict[str, Any]
     merge_date_time: bool = True
-    time_dim: str = "time"
     time_sep: str = "/"
     force_end_date: str | None = None
 
@@ -151,7 +150,8 @@ class CdsapiRequestChunker:
                     )
         return
 
-    def compute_chunked_request_coords(self) -> dict[str, Any]:
+    def compute_chunked_request_coords(self, time_dim: str = "time") -> dict[str, Any]:
+        self.time_dim = time_dim
         self.chunks = {}
         self.chunk_requests = {}
         self.chunked_coords = {}
@@ -206,12 +206,21 @@ class CdsapiRequestChunker:
         return self.chunked_coords.copy()
 
     def get_coords_attrs_and_dtype(
-        self, dataset_cacher: client_common.DatasetCacherProtocol
+        self,
+        dataset_cacher: client_common.DatasetCacherProtocol,
+        time_dim: str = "time",
     ) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], Any]:
-        chunked_request_coords = self.compute_chunked_request_coords()
-        self.request_chunked_dims = list(self.chunked_coords)
+        chunked_request_coords = self.compute_chunked_request_coords(time_dim)
         sample_request = self.first_chunk_request()
         with dataset_cacher.cached_empty_dataset(sample_request) as sample_ds:
+            # some data files have their dates only in valid_time, like the NetCDF of CDS. If
+            #   they also have the start of a forecast, the dates asked for are the start
+            names = set(sample_ds.coords)
+            start = {"time", "forecast_reference_time"}
+            if time_dim == "time" and "valid_time" in names and not names & start:
+                time_dim = "valid_time"
+                chunked_request_coords = self.compute_chunked_request_coords(time_dim)
+            self.request_chunked_dims = list(self.chunked_coords)
             da = list(sample_ds.data_vars.values())[0]
             coords: dict[str, Any] = {}
             # ensure order

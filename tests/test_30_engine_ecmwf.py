@@ -260,18 +260,28 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
     assert indexpaths == [indexpath]
 
 
-# time_dims is a cfgrib option that names the dates of a data file. When a request is split
-#   the dates are built from the request, and must have the same name
+# when a request is split the dates are built from the request. They go in time, or in
+#   valid_time if the data file has only that, or if time_dims asks for it
 @pytest.mark.parametrize(
-    "open_dataset_kwargs, name",
+    "names_in_the_file, open_dataset_kwargs, name",
     [
-        ({"time_dims": ["time"]}, "time"),
-        ({"time_dims": ["valid_time"]}, "valid_time"),
-        ({"backend_kwargs": {"time_dims": ["valid_time"]}}, "valid_time"),
+        # a GRIB
+        (["time", "valid_time"], {}, "time"),
+        # a NetCDF of CDS
+        (["valid_time"], {}, "valid_time"),
+        # a forecast in a NetCDF of CDS: the dates asked for are when it starts
+        (["forecast_reference_time", "valid_time"], {}, "time"),
+        # the cache folder has the names of an earlier opening without time_dims
+        (["time", "valid_time"], {"time_dims": ["valid_time"]}, "valid_time"),
+        # cfgrib can't read the date of the file
+        ([], {"time_dims": ["valid_time"]}, "valid_time"),
     ],
 )
-def test_time_dims_names_also_the_dates_built_from_the_request(
-    tmp_path: Path, open_dataset_kwargs: dict[str, Any], name: str
+def test_name_of_the_dates_built_from_the_request(
+    tmp_path: Path,
+    names_in_the_file: list[str],
+    open_dataset_kwargs: dict[str, Any],
+    name: str,
 ) -> None:
     # the data file has the day of its request chunk
     class OneDayClient(DummyClient):
@@ -280,12 +290,11 @@ def test_time_dims_names_also_the_dates_built_from_the_request(
             Path(target).write_text(result["date"].split("/")[0])
             return target
 
-    # as cfgrib opens a GRIB with one date
     def open_one_day(path: str, **kwargs: Any) -> xr.Dataset:
-        options = kwargs | kwargs.get("backend_kwargs", {})
-        [dim] = options["time_dims"]
         date = np.datetime64(Path(path).read_text(), "ns")
-        return xr.Dataset({"t": date.astype("float")}, {dim: date})
+        return xr.Dataset(
+            {"t": date.astype("float")}, {dim: date for dim in names_in_the_file}
+        )
 
     ds = xr.open_dataset(
         REQUEST | {"date": ["2002-01-15/2002-01-16"], "time": ["00:00"]},

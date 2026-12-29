@@ -259,11 +259,10 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
         # time_dims is an option of cfgrib: the names of the dates in the data files
         backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
         time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
+        # same name for the dates built from the request
+        time_dim = "valid_time" if list(time_dims) == ["valid_time"] else "time"
 
         request_client = request_client_class(client_kwargs)
-        if list(time_dims) == ["valid_time"]:
-            # same name for the dates built from the request, unless the user gives one
-            request_chunker_kwargs = {"time_dim": "valid_time"} | request_chunker_kwargs
         request_chunker = request_chunker_class(
             filename_or_obj, request_chunks, **request_chunker_kwargs
         )
@@ -286,7 +285,9 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             if drop_variables is not None and var_name in drop_variables:
                 continue
             try:
-                var_def = var_request_chunker.get_coords_attrs_and_dtype(dataset_cacher)
+                var_def = var_request_chunker.get_coords_attrs_and_dtype(
+                    dataset_cacher, time_dim
+                )
                 LOGGER.info(f"found  variable {var_name} as {var_def[0]}")
             except Exception as ex:
                 LOGGER.exception(f"failed to define variable {var_name}")
