@@ -256,6 +256,11 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
                 )
         request_client_class = request_client_class or SUPPORTED_CLIENTS[client]
         request_chunker_class = SUPPORTED_CHUNKERS[chunker]
+        # time_dims is an option of cfgrib: the names of the dates in the data files
+        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
+        time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
+        # same name for the dates built from the request. None: look in the data file
+        time_dim = "valid_time" if list(time_dims) == ["valid_time"] else None
 
         request_client = request_client_class(client_kwargs)
         request_chunker = request_chunker_class(
@@ -280,12 +285,16 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             if drop_variables is not None and var_name in drop_variables:
                 continue
             try:
-                var_def = var_request_chunker.get_coords_attrs_and_dtype(dataset_cacher)
+                var_def = var_request_chunker.get_coords_attrs_and_dtype(
+                    dataset_cacher, time_dim
+                )
                 LOGGER.info(f"found  variable {var_name} as {var_def[0]}")
             except Exception as ex:
                 LOGGER.exception(f"failed to define variable {var_name}")
                 latest_ex = ex
                 continue
+            # the variables share their dates: the first one gives the name to all
+            time_dim = var_request_chunker.time_dim
             name, coords, attrs, var_attrs, dtype = var_def
             # drop_variables: ... and on name
             if drop_variables is not None and name in drop_variables:
@@ -312,4 +321,9 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             raise latest_ex
 
         dataset = xr.Dataset(data_vars, coords, attrs)
+        # with the dates in time, cfgrib adds valid_time next to it, but here it can be
+        #   empty, or hold the date of the first request chunk for all of them. It stays
+        #   when the user asks for it with time_dims
+        if "time" in dataset.coords and "valid_time" not in [*time_dims, *dataset.dims]:
+            dataset = dataset.drop_vars("valid_time", errors="ignore")
         return dataset

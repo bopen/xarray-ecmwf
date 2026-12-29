@@ -104,7 +104,6 @@ class CdsapiRequestChunker:
     request: dict[str, Any]
     request_chunks: dict[str, Any]
     merge_date_time: bool = True
-    time_dim: str = "time"
     time_sep: str = "/"
     force_end_date: str | None = None
 
@@ -151,7 +150,8 @@ class CdsapiRequestChunker:
                     )
         return
 
-    def compute_chunked_request_coords(self) -> dict[str, Any]:
+    def compute_chunked_request_coords(self, time_dim: str = "time") -> dict[str, Any]:
+        self.time_dim = time_dim
         self.chunks = {}
         self.chunk_requests = {}
         self.chunked_coords = {}
@@ -206,18 +206,24 @@ class CdsapiRequestChunker:
         return self.chunked_coords.copy()
 
     def get_coords_attrs_and_dtype(
-        self, dataset_cacher: client_common.DatasetCacherProtocol
+        self, dataset_cacher: client_common.DatasetCacherProtocol, time_dim: str | None
     ) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], Any]:
-        chunked_request_coords = self.compute_chunked_request_coords()
-        self.request_chunked_dims = list(self.chunked_coords)
+        self.compute_chunked_request_coords(time_dim or "time")
         sample_request = self.first_chunk_request()
         with dataset_cacher.cached_empty_dataset(sample_request) as sample_ds:
+            # the dates have different names in the data files:
+            #   - GRIB: time and valid_time
+            #   - forecasts in NetCDF: forecast_reference_time and valid_time
+            #   - ERA5 in NetCDF: only valid_time, so the dataset uses this name too
+            names = {"time", "forecast_reference_time", "valid_time"}
+            if time_dim is None and names & set(sample_ds.coords) == {"valid_time"}:
+                self.compute_chunked_request_coords("valid_time")
             da = list(sample_ds.data_vars.values())[0]
             coords: dict[str, Any] = {}
             # ensure order
             for name in DIMS_ORDER:
-                if name in chunked_request_coords:
-                    coords[name] = chunked_request_coords[name]
+                if name in self.chunked_coords:
+                    coords[name] = self.chunked_coords[name]
                 elif name in da.dims:
                     assert isinstance(name, str)
                     coords[name] = da.coords[name]
@@ -269,7 +275,7 @@ class CdsapiRequestChunker:
         assert len(key) == len(self.dims)
         chunks_key = {}
         for name, k in zip(self.dims, key):
-            if name in self.request_chunked_dims:
+            if name in self.chunk_requests:
                 chunks_key[name] = k
 
         chunks_requests: dict[str, Any] = {}

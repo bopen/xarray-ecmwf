@@ -39,7 +39,6 @@ Coordinates:
   * time        (time) datetime64[ns] 2002-01-15 2002-01-15T12:00:00
     step        timedelta64[ns] ...
     surface     float64 ...
-    valid_time  (time) datetime64[ns] ...
   * latitude    (latitude) float64 90.0 89.75 89.5 89.25 ... -89.5 -89.75 -90.0
   * longitude   (longitude) float64 0.0 0.25 0.5 0.75 ... 359.2 359.5 359.8
 Data variables:
@@ -102,6 +101,21 @@ For a request built from `year`, `month`, `day`, and `time`, the time coordinate
 The option applies to requests that contain `year`. A request that uses `date` is left unchanged.
 
 The CDS request for a year still carries the original `month` list. The coordinate ends at the last timestamp that is not after `force_end_date`.
+
+## `time_dims`
+
+The dates have the same name as in the data files: `time` in the GRIB files, `valid_time` in the NetCDF files of CDS. To have them in `valid_time` with GRIB files too, pass `time_dims`, an option of cfgrib, in `open_dataset_kwargs`:
+
+```python
+>>> ds = xr.open_dataset(
+...     request,
+...     engine="ecmwf",
+...     open_dataset_kwargs={"time_dims": ["valid_time"]},
+... )  # doctest: +SKIP
+
+```
+
+Don't use it for a forecast split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
 
 ## License
 
