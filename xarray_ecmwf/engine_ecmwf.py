@@ -256,8 +256,14 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
                 )
         request_client_class = request_client_class or SUPPORTED_CLIENTS[client]
         request_chunker_class = SUPPORTED_CHUNKERS[chunker]
+        # time_dims is an option of cfgrib: the names of the dates in the data files
+        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
+        time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
 
         request_client = request_client_class(client_kwargs)
+        if list(time_dims) == ["valid_time"]:
+            # same name for the dates built from the request, unless the user gives one
+            request_chunker_kwargs = {"time_dim": "valid_time"} | request_chunker_kwargs
         request_chunker = request_chunker_class(
             filename_or_obj, request_chunks, **request_chunker_kwargs
         )
