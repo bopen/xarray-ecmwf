@@ -206,27 +206,22 @@ class CdsapiRequestChunker:
         return self.chunked_coords.copy()
 
     def get_coords_attrs_and_dtype(
-        self,
-        dataset_cacher: client_common.DatasetCacherProtocol,
-        time_dim: str = "time",
+        self, dataset_cacher: client_common.DatasetCacherProtocol, time_dim: str | None
     ) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], Any]:
-        chunked_request_coords = self.compute_chunked_request_coords(time_dim)
+        self.compute_chunked_request_coords(time_dim or "time")
         sample_request = self.first_chunk_request()
         with dataset_cacher.cached_empty_dataset(sample_request) as sample_ds:
             # some data files have their dates only in valid_time, like the NetCDF of CDS. If
             #   they also have the start of a forecast, the dates asked for are the start
-            names = set(sample_ds.coords)
-            start = {"time", "forecast_reference_time"}
-            if time_dim == "time" and "valid_time" in names and not names & start:
-                time_dim = "valid_time"
-                chunked_request_coords = self.compute_chunked_request_coords(time_dim)
-            self.request_chunked_dims = list(self.chunked_coords)
+            names = {"time", "forecast_reference_time", "valid_time"}
+            if time_dim is None and names & set(sample_ds.coords) == {"valid_time"}:
+                self.compute_chunked_request_coords("valid_time")
             da = list(sample_ds.data_vars.values())[0]
             coords: dict[str, Any] = {}
             # ensure order
             for name in DIMS_ORDER:
-                if name in chunked_request_coords:
-                    coords[name] = chunked_request_coords[name]
+                if name in self.chunked_coords:
+                    coords[name] = self.chunked_coords[name]
                 elif name in da.dims:
                     assert isinstance(name, str)
                     coords[name] = da.coords[name]
@@ -278,7 +273,7 @@ class CdsapiRequestChunker:
         assert len(key) == len(self.dims)
         chunks_key = {}
         for name, k in zip(self.dims, key):
-            if name in self.request_chunked_dims:
+            if name in self.chunk_requests:
                 chunks_key[name] = k
 
         chunks_requests: dict[str, Any] = {}

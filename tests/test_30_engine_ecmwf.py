@@ -263,41 +263,49 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
 # when a request is split the dates are built from the request. They go in time, or in
 #   valid_time if the data file has only that, or if time_dims asks for it
 @pytest.mark.parametrize(
-    "names_in_the_file, open_dataset_kwargs, name",
+    "names_in_the_files, open_dataset_kwargs, name",
     [
         # a GRIB
-        (["time", "valid_time"], {}, "time"),
+        ({"t": ["time", "valid_time"]}, {}, "time"),
         # a NetCDF of CDS
-        (["valid_time"], {}, "valid_time"),
+        ({"t": ["valid_time"]}, {}, "valid_time"),
         # a forecast in a NetCDF of CDS: the dates asked for are when it starts
-        (["forecast_reference_time", "valid_time"], {}, "time"),
+        ({"t": ["forecast_reference_time", "valid_time"]}, {}, "time"),
         # the cache folder has the names of an earlier opening without time_dims
-        (["time", "valid_time"], {"time_dims": ["valid_time"]}, "valid_time"),
+        ({"t": ["time", "valid_time"]}, {"time_dims": ["valid_time"]}, "valid_time"),
         # cfgrib can't read the date of the file
-        ([], {"time_dims": ["valid_time"]}, "valid_time"),
+        ({"t": []}, {"time_dims": ["valid_time"]}, "valid_time"),
+        # two variables: the first one gives the name to both
+        ({"t": ["valid_time"], "u": ["time", "valid_time"]}, {}, "valid_time"),
+        ({"t": ["time", "valid_time"], "u": ["valid_time"]}, {}, "time"),
     ],
 )
 def test_name_of_the_dates_built_from_the_request(
     tmp_path: Path,
-    names_in_the_file: list[str],
+    names_in_the_files: dict[str, list[str]],
     open_dataset_kwargs: dict[str, Any],
     name: str,
 ) -> None:
-    # the data file has the day of its request chunk
+    # the data file has the variable and the day of its request chunk
     class OneDayClient(DummyClient):
         def download(self, result: Any, target: str | None = None) -> str:
             assert target is not None
-            Path(target).write_text(result["date"].split("/")[0])
+            day = result["date"].split("/")[0]
+            Path(target).write_text(f"{result['variable'][0]} {day}")
             return target
 
     def open_one_day(path: str, **kwargs: Any) -> xr.Dataset:
-        date = np.datetime64(Path(path).read_text(), "ns")
-        return xr.Dataset(
-            {"t": date.astype("float")}, {dim: date for dim in names_in_the_file}
-        )
+        variable, day = Path(path).read_text().split()
+        date = np.datetime64(day, "ns")
+        coords = dict.fromkeys(names_in_the_files[variable], date)
+        return xr.Dataset({variable: date.astype("float")}, coords)
 
     ds = xr.open_dataset(
-        REQUEST | {"date": ["2002-01-15/2002-01-16"], "time": ["00:00"]},
+        {
+            "variable": list(names_in_the_files),
+            "date": ["2002-01-15/2002-01-16"],
+            "time": ["00:00"],
+        },
         engine="ecmwf",
         request_client_class=OneDayClient,
         cache_kwargs={"cache_folder": str(tmp_path)},
@@ -307,9 +315,9 @@ def test_name_of_the_dates_built_from_the_request(
         chunks={},
     )
 
-    dates = np.array(["2002-01-15", "2002-01-16"], dtype="datetime64[ns]")
-    expected = xr.DataArray(dates.astype("float"), {name: dates}, [name])
-    xr.testing.assert_equal(ds["t"].compute(), expected)
+    expected = xr.DataArray(DATES.astype("float"), {name: DATES}, [name])
+    for variable in names_in_the_files:
+        xr.testing.assert_equal(ds[variable].compute(), expected)
 
 
 def test_data_files_delete_is_the_default(tmp_path: Path) -> None:

@@ -30,6 +30,8 @@ class DatasetCacherProtocol(Protocol):
 
 
 class RequestChunkerProtocol(Protocol):
+    time_dim: str
+
     def __init__(
         self, request: dict[str, Any], request_chunks: dict[str, Any]
     ) -> None: ...
@@ -37,7 +39,7 @@ class RequestChunkerProtocol(Protocol):
     def get_request_dimensions(self) -> dict[str, list[Any]]: ...
 
     def get_coords_attrs_and_dtype(
-        self, dataset_cacher: DatasetCacherProtocol, time_dim: str = "time"
+        self, dataset_cacher: DatasetCacherProtocol, time_dim: str | None
     ) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], Any]: ...
 
     def get_variables(self) -> dict[str, "RequestChunkerProtocol"]: ...
