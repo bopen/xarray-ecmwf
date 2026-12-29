@@ -114,9 +114,9 @@ The dates have the same name as in the data files: `time` in the GRIB files, `va
 
 ```
 
-Don't use it for a forecast, i.e. a request with `step` or `leadtime_hour`, split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
+Don't use it for a forecast split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
 
-The GRIB files of ERA5 precipitation have another date in `time`: for 15 January at 00:00 it is 14 January at 18:00, and `step` is 6 hours. xarray-ecmwf gives you the date you asked for: `time` is 15 January at 00:00, and there is no `step`. It does so only for `reanalysis-era5-single-levels` and `reanalysis-era5-land`. To have `time` and `step` as in the file, pass `"time_dims": ["time", "step"]` or an `open_dataset` function of your own, and don't use `request_chunks`: a split request always has the dates you asked for.
+The GRIB files of ERA5 precipitation have another date in `time`: for 15 January at 00:00 it is 14 January at 18:00, and `step` is 6 hours. For `reanalysis-era5-single-levels` and `reanalysis-era5-land` only, xarray-ecmwf puts the date you asked for in `time`, and there is no `step`. To have them as in the file, pass `"time_dims": ["time", "step"]` or your own `open_dataset` function, without `request_chunks`: a split request always has the dates you asked for.
 
 ## License
 

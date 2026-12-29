@@ -129,14 +129,13 @@ def robust_save_to_file(
 class DatasetCacher:
     request_client: client_common.RequestClientProtocol
     open_dataset: Callable[..., xr.Dataset] = xr.open_dataset
+    open_dataset_kwargs: dict[str, Any] = attrs.field(factory=dict)
     # "keep" the data files in the cache and reuse them, "delete" a private copy
     #   after each read, or "refresh" the cached ones
     data_files: str = attrs.field(
         default="delete", validator=attrs.validators.in_(["keep", "delete", "refresh"])
     )
     cache_folder: str = "./.xarray-ecmwf-cache"
-    # how open_dataset opens the data files: the coordinates depend on it
-    opened_with: str = ""
 
     def request_data_file(self, request: dict[str, Any]) -> tuple[Any, str]:
         # asks the provider: returns the result to download, and where the data
@@ -188,8 +187,13 @@ class DatasetCacher:
 
         # a private copy, unless a refresh links it into the cache
         delete_after = self.data_files != "keep"
+        kwargs = self.open_dataset_kwargs
+        if delete_after and kwargs.get("engine") == "cfgrib":
+            # no cfgrib index for a new delete or refresh copy: keep reads write one.
+            #   indexpath is a cfgrib option: other engines fail on it
+            kwargs = kwargs | {"indexpath": ""}
         try:
-            ds = self.open_dataset(read_path)
+            ds = self.open_dataset(read_path, **kwargs)
             LOGGER.debug("request: %r ->\n%r", request, list(ds.data_vars.values())[0])
             yield ds
             if self.data_files == "refresh":
@@ -209,7 +213,8 @@ class DatasetCacher:
         LOGGER.info(f"cached_empty_dataset {request}")
         request_stable = {k: v for k, v in request.items() if k != "download_format"}
         # the same request, opened in another way, can have other coordinates
-        key = str((request_stable, self.opened_with))
+        name = getattr(self.open_dataset, "__name__", "")
+        key = str((request_stable, name, self.open_dataset_kwargs))
         filename = hashlib.md5(key.encode("utf-8")).hexdigest() + ".zarr"
         path = os.path.join(self.cache_folder, filename)
 
@@ -291,19 +296,9 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             and request_chunker_kwargs.get("merge_date_time") is not False
         ):
             open_dataset = open_by_valid_time
-        # before indexpath, so that all the values of data_files share the schema files
-        opened_with = f"{getattr(open_dataset, '__name__', '')} {open_dataset_kwargs}"
-        if (
-            open_dataset_kwargs["engine"] == "cfgrib"
-            and cache_kwargs.get("data_files", "delete") != "keep"
-        ):
-            # no cfgrib index for a new delete or refresh copy: keep reads write one.
-            #   indexpath is a cfgrib option: other engines fail on it
-            open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
-        open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
         dataset_cacher = DatasetCacher(
-            request_client, open_dataset, opened_with=opened_with, **cache_kwargs
+            request_client, open_dataset, open_dataset_kwargs, **cache_kwargs
         )
         LOGGER.info(request_chunker.get_request_dimensions())
 

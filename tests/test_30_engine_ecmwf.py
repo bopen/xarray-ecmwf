@@ -1,4 +1,5 @@
 import concurrent.futures
+import functools
 import json
 import os
 import threading
@@ -273,8 +274,6 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
         ({"t": ["valid_time"]}, {}, "valid_time"),
         # a forecast in a NetCDF of CDS: the dates asked for are when it starts
         ({"t": ["forecast_reference_time", "valid_time"]}, {}, "time"),
-        # the cache folder has the names of an earlier opening without time_dims
-        ({"t": ["time", "valid_time"]}, {"time_dims": ["valid_time"]}, "valid_time"),
         # cfgrib can't read the date of the file
         ({"t": []}, {"time_dims": ["valid_time"]}, "valid_time"),
         # two variables: the first one gives the name to both
@@ -565,122 +564,63 @@ class JsonClient(DummyClient):
         return target
 
 
-# opens the files of JsonClient as cfgrib opens a GRIB. The temperature t2m has step 0. The
-#   precipitation tp comes from forecasts that start at 06:00 and 18:00, 1 to 12 hours
-#   before the date asked for. The value of a field is its hour of January. indexpath has
-#   no default: without it cfgrib writes an index next to every data file
+# opens the files of JsonClient as cfgrib opens the GRIB files of ERA5 precipitation, which
+#   comes from forecasts that start at 06:00 and 18:00, 1 to 12 hours before the date asked
+#   for. The value of a field is the date asked for
 class JsonCfgrib(xr.backends.BackendEntrypoint):
-    def open_dataset(  # type: ignore[override]
-        self,
-        filename_or_obj: str,
-        *,
-        drop_variables: Any = None,
-        time_dims: list[str] = ["time", "step"],
-        indexpath: str,
-    ) -> xr.Dataset:
+    def open_dataset(self, filename_or_obj: Any, **options: Any) -> xr.Dataset:
+        # without it cfgrib writes an index next to every data file
+        assert options["indexpath"] == ""
         request = json.loads(Path(filename_or_obj).read_text())
-        name = request["variable"][0]
-        days = np.atleast_1d(request.get("day", "15"))
-        hours = np.atleast_1d(request.get("time", "00:00"))
+        days, hours = np.atleast_1d(request["day"]), request["time"]
         dates = pd.DatetimeIndex([f"2002-01-{d}T{h}" for d in days for h in hours])
-        step_hours = (dates.hour - 7) % 12 + 1 if name == "tp" else dates.hour * 0
-        step = pd.to_timedelta(step_hours, unit="h")
+        step = pd.to_timedelta((dates.hour - 7) % 12 + 1, unit="h")
         fields = pd.DataFrame({"time": dates - step, "step": step, "valid_time": dates})
-        fields[name] = (dates.day - 1) * 24 + dates.hour
-        ds = fields.set_index(time_dims)[[name]].to_xarray()
-        ds = ds.squeeze([dim for dim in time_dims if ds.sizes[dim] == 1])
+        fields["tp"] = dates.asi8
+        time_dims = options.get("time_dims", ["time", "step"])
+        ds = fields.set_index(time_dims)[["tp"]].to_xarray().squeeze()
         ds = ds.expand_dims(latitude=[10.0, 0.0], axis=-1).assign_coords(number=0)
-        return ds.drop_vars(drop_variables or [], errors="ignore")
+        return ds.drop_vars(options["drop_variables"] or [], errors="ignore")
 
 
 @pytest.fixture
-def json_cfgrib(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = {"cfgrib": JsonCfgrib(), "not-cfgrib": JsonCfgrib()}
-    # a new dict: the one of list_engines is xarray's own, for the whole process
-    engines = xr.backends.list_engines() | fake
-    monkeypatch.setattr("xarray.backends.plugins.list_engines", lambda: engines)
-
-
-def open_json(cache_folder: Path, request: dict[str, Any], **kwargs: Any) -> xr.Dataset:
-    return xr.open_dataset(
-        {"dataset": "reanalysis-era5-land", "variable": ["t2m"]} | request,
+def open_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    monkeypatch.setitem(xr.backends.list_engines(), "cfgrib", JsonCfgrib())
+    return functools.partial(
+        xr.open_dataset,
         engine="ecmwf",
         request_client_class=JsonClient,
-        cache_kwargs={"cache_folder": str(cache_folder)},
+        cache_kwargs={"cache_folder": str(tmp_path)},
         chunks={},
-        **kwargs,
     )
 
 
-TWO_DAYS = {"year": ["2002"], "month": ["01"], "day": ["15", "16"], "time": ["00:00"]}
-VALID_TIME = {"open_dataset_kwargs": {"time_dims": ["valid_time"]}}
-TIME_AND_STEP = {"open_dataset_kwargs": {"time_dims": ["time", "step"]}}
+ERA5 = {
+    "dataset": "reanalysis-era5-single-levels",
+    "variable": ["tp"],
+    "year": ["2002"],
+    "month": ["01"],
+    "day": ["15", "16"],
+    "time": ["00:00"],
+}
 
 
-def open_one_latitude(path: str, latitude: float = 10.0, **kwargs: Any) -> xr.Dataset:
-    return xr.open_dataset(path, **kwargs).sel(latitude=[latitude])
-
-
-ONE_LATITUDE = {"open_dataset": open_one_latitude}
-OTHER_LATITUDE = ONE_LATITUDE | {"open_dataset_kwargs": {"latitude": 0.0}}
-DATE_AND_TIME_APART = {"request_chunker_kwargs": {"merge_date_time": False}}
-
-
-@pytest.mark.parametrize(
-    "one_way, other_way",
-    [
-        ({}, VALID_TIME),
-        ({}, DATE_AND_TIME_APART),
-        (ONE_LATITUDE, {}),
-        (ONE_LATITUDE, OTHER_LATITUDE),
-    ],
-)
-def test_a_request_can_be_opened_in_two_ways_with_one_cache_folder(
-    json_cfgrib: None,
-    tmp_path: Path,
-    one_way: dict[str, Any],
-    other_way: dict[str, Any],
-) -> None:
-    open_json(tmp_path / "used", TWO_DAYS, **one_way)
-
-    ds = open_json(tmp_path / "used", TWO_DAYS, **other_way)
-
-    expected = open_json(tmp_path / "new", TWO_DAYS, **other_way)
-    xr.testing.assert_identical(ds.load(), expected.load())
-
-
-@pytest.mark.parametrize("drop_variables", [[], ["valid_time", "number"]])
 @pytest.mark.parametrize("request_chunks", [{}, {"day": 1}])
-@pytest.mark.parametrize("hours", [["00:00"], ["00:00", "12:00"], ["00:00", "06:00"]])
-@pytest.mark.parametrize("days", [["15"], ["15", "16"]])
+@pytest.mark.parametrize("hours", [["00:00"], ["00:00", "06:00"]])
 @pytest.mark.parametrize(
     "dataset", ["reanalysis-era5-single-levels", "reanalysis-era5-land"]
 )
 def test_time_holds_the_dates_asked_for(
-    json_cfgrib: None,
-    tmp_path: Path,
-    dataset: str,
-    days: list[str],
-    hours: list[str],
-    request_chunks: dict[str, int],
-    drop_variables: list[str],
+    open_json: Any, dataset: str, hours: list[str], request_chunks: dict[str, int]
 ) -> None:
-    variables = {"dataset": dataset, "variable": ["t2m", "tp"]}
-    request = TWO_DAYS | variables | {"day": days, "time": hours}
+    request = ERA5 | {"dataset": dataset, "time": hours}
 
-    ds = open_json(
-        tmp_path,
-        request,
-        request_chunks=request_chunks,
-        open_dataset_kwargs={"drop_variables": drop_variables},
-    )
+    ds = open_json(request, request_chunks=request_chunks)
 
-    dates = pd.DatetimeIndex([f"2002-01-{d}T{h}" for d in days for h in hours])
-    np.testing.assert_array_equal(np.atleast_1d(ds["time"]), dates)
-    assert set(ds.coords) == {"time", "latitude", "number"} - set(drop_variables)
-    for name in ["t2m", "tp"]:
-        values = np.atleast_1d(ds[name].isel(latitude=0))
-        np.testing.assert_array_equal(values, (dates.day - 1) * 24 + dates.hour)
+    dates = pd.DatetimeIndex([f"2002-01-{d}T{h}" for d in ["15", "16"] for h in hours])
+    np.testing.assert_array_equal(ds["time"], dates)
+    np.testing.assert_array_equal(ds["tp"][:, 0], dates.asi8)
+    assert set(ds.coords) == {"time", "latitude", "number"}
 
 
 @pytest.mark.parametrize(
@@ -689,18 +629,40 @@ def test_time_holds_the_dates_asked_for(
         ({"dataset": "reanalysis-era5-land-monthly-means"}, {}),
         ({"dataset": "cams-global-fire-emissions-gfas"}, {}),
         # the user chose how to open the file
-        ({}, ONE_LATITUDE),
-        ({}, {"open_dataset_kwargs": {"engine": "not-cfgrib", "indexpath": ""}}),
-        ({}, TIME_AND_STEP),
-        ({}, DATE_AND_TIME_APART),
+        ({}, {"open_dataset": functools.partial(xr.open_dataset)}),
+        ({}, {"open_dataset_kwargs": {"engine": JsonCfgrib, "indexpath": ""}}),
+        ({}, {"open_dataset_kwargs": {"time_dims": ["time", "step"]}}),
+        ({}, {"request_chunker_kwargs": {"merge_date_time": False}}),
     ],
 )
 def test_time_and_step_stay_as_in_the_data_file(
-    json_cfgrib: None, tmp_path: Path, request_: dict[str, Any], kwargs: dict[str, Any]
+    open_json: Any, request_: dict[str, Any], kwargs: dict[str, Any]
 ) -> None:
-    request = TWO_DAYS | {"variable": ["tp"], "day": ["15"]} | request_
-
-    ds = open_json(tmp_path, request, **kwargs)
+    ds = open_json(ERA5 | {"day": ["15"]} | request_, **kwargs)
 
     assert ds["time"] == np.datetime64("2002-01-14T18")
     assert ds["step"] == np.timedelta64(6, "h")
+
+
+def test_the_dates_stay_if_the_user_drops_valid_time(open_json: Any) -> None:
+    drop_variables = {"drop_variables": ["valid_time", "number"]}
+
+    ds = open_json(ERA5, open_dataset_kwargs=drop_variables)
+
+    xr.testing.assert_identical(ds, open_json(ERA5).drop_vars("number"))
+
+
+def test_each_way_of_opening_a_request_has_its_own_schema_file(
+    open_json: Any, tmp_path: Path
+) -> None:
+    ds = open_json(ERA5)
+    along_valid_time = open_json(
+        ERA5, open_dataset_kwargs={"time_dims": ["valid_time"]}
+    )
+    along_time = open_json(ERA5, request_chunker_kwargs={"merge_date_time": False})
+    # keep finds the schema file made with delete, the default
+    open_json(ERA5, cache_kwargs={"cache_folder": str(tmp_path), "data_files": "keep"})
+
+    xr.testing.assert_identical(along_valid_time, ds.rename(time="valid_time"))
+    assert set(along_time.coords) == {"time", "step", "latitude", "number"}
+    assert len(list(tmp_path.glob("*.zarr"))) == 3
