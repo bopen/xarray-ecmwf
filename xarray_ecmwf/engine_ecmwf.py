@@ -318,4 +318,9 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             raise latest_ex
 
         dataset = xr.Dataset(data_vars, coords, attrs)
+        # the dates are in time. cfgrib adds valid_time next to it, but here it can be
+        #   empty, or hold the date of the first request chunk for all of them. It stays
+        #   when the user asks for it with time_dims
+        if "time" in dataset.coords and "valid_time" not in [*time_dims, *dataset.dims]:
+            dataset = dataset.drop_vars("valid_time", errors="ignore")
         return dataset
