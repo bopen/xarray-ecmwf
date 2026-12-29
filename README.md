@@ -104,7 +104,7 @@ The CDS request for a year still carries the original `month` list. The coordina
 
 ## `time_dims`
 
-The dates are in `time`. To have them in `valid_time`, pass `time_dims`, an option of cfgrib, in `open_dataset_kwargs`:
+The dates have the same name as in the data files: `time` in the GRIB files, `valid_time` in the NetCDF files of CDS. To have them in `valid_time` with GRIB files too, pass `time_dims`, an option of cfgrib, in `open_dataset_kwargs`:
 
 ```python
 >>> ds = xr.open_dataset(

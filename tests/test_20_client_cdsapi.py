@@ -263,6 +263,6 @@ def test_dims_follow_the_data_not_the_list_of_coordinates() -> None:
     )
     chunker = CdsapiRequestChunker({"variable": ["dummy"]}, {})
 
-    _, coords, *_ = chunker.get_coords_attrs_and_dtype(dataset_cacher)
+    _, coords, *_ = chunker.get_coords_attrs_and_dtype(dataset_cacher, None)
 
     assert list(coords) == ["latitude", "longitude"]
