@@ -55,17 +55,6 @@ Attributes:
 
 ```
 
-## Dates
-
-`time` holds the dates you ask for, also for precipitation and the other variables that ERA5 takes from short forecasts. In the GRIB file the precipitation of 15 January at 00:00 has 14 January 18:00 in `time`, when the forecast started, and 6 hours in `step`. xarray-ecmwf adds them up: `time` is 15 January 00:00, and there is no `step`.
-
-It doesn't add them up for:
-
-- forecasts, i.e. requests with a `step` or a lead time: `time` is when the forecast started;
-- polytope and ECMWF Open Data: the date you ask for is already the `time` of the file;
-- monthly means and other data whose `time` plus `step` is not a date you asked for;
-- data opened with `time_dims`, the option of cfgrib to choose the dates, or with an `open_dataset` function of your own that needs `step`.
-
 ## Cache options
 
 xarray-ecmwf keeps two kinds of files in its cache folder:
@@ -73,7 +62,7 @@ xarray-ecmwf keeps two kinds of files in its cache folder:
 | | What they are | Kept between runs |
 |---|---|---|
 | **data files** | what comes from the data provider: GRIB, NetCDF or whatever the client writes | with `data_files: keep` |
-| **schema files** | metadata-only `.zarr` files, one per variable and set of open options, that give the dataset its coordinates, attributes and dtype | always |
+| **schema files** | metadata-only `.zarr` files, one per variable, that give the dataset its coordinates, attributes and dtype | always |
 
 ```python
 >>> ds = xr.open_dataset(

@@ -5,7 +5,6 @@ import glob
 import hashlib
 import logging
 import os
-import re
 import shutil
 import socket
 import uuid
@@ -136,9 +135,6 @@ class DatasetCacher:
         default="delete", validator=attrs.validators.in_(["keep", "delete", "refresh"])
     )
     cache_folder: str = "./.xarray-ecmwf-cache"
-    open_dataset_kwargs: dict[str, Any] = attrs.field(factory=dict)
-    # True to have the dates asked for in time, False to have the ones of the data file
-    time_as_requested: bool = False
 
     def request_data_file(self, request: dict[str, Any]) -> tuple[Any, str]:
         # asks the provider: returns the result to download, and where the data
@@ -172,36 +168,6 @@ class DatasetCacher:
                 raise
         return os.path.realpath(cache_path)
 
-    def open_data_file(self, path: str, request: dict[str, Any]) -> xr.Dataset:
-        # time must hold the dates asked for, but the data file can have other ones. ERA5
-        #   precipitation comes from forecasts: the one of 15 January at 00:00 started on
-        #   14 January at 18:00 (time), 6 hours before (step). The date asked for is their
-        #   sum, valid_time: open the file along that and call it time
-        ds = self.open_dataset(path, **self.open_dataset_kwargs)
-        if not self.time_as_requested or not {"time", "step"} <= set(ds.coords):
-            return ds
-        dates = client_common.get_requested_dates(request)
-        # with step 0, as for temperatures, time is the date asked for already
-        if dates.empty or not ds["step"].any():
-            return ds
-        kwargs = self.open_dataset_kwargs | {"time_dims": ["valid_time"]}
-        try:
-            ds_by_date = self.open_dataset(path, **kwargs)
-            as_requested = np.isin(ds_by_date["valid_time"], dates).all()
-        except OSError:
-            # a disk error can pass, but the schema file would keep the wrong dates
-            raise
-        except Exception as ex:
-            # cfgrib can't read some dates, e.g. hour 24 in the ERA5-Land monthly means,
-            #   and an open_dataset of the user can need time or step
-            LOGGER.info(f"keeping time and step of {path}: {ex!r}")
-            return ds
-        # the sum can be another date, e.g. for monthly means, and an open_dataset of the
-        #   user can ignore time_dims
-        if not as_requested or "time" in ds_by_date.coords:
-            return ds
-        return ds_by_date.rename(valid_time="time")
-
     @contextlib.contextmanager
     def open_data_file_and_clean(
         self, request: dict[str, Any], tries: int = 2
@@ -221,7 +187,7 @@ class DatasetCacher:
         # a private copy, unless a refresh links it into the cache
         delete_after = self.data_files != "keep"
         try:
-            ds = self.open_data_file(read_path, request)
+            ds = self.open_dataset(read_path)
             LOGGER.debug("request: %r ->\n%r", request, list(ds.data_vars.values())[0])
             yield ds
             if self.data_files == "refresh":
@@ -240,13 +206,9 @@ class DatasetCacher:
     def cached_empty_dataset(self, request: dict[str, Any]) -> Iterator[xr.Dataset]:
         LOGGER.info(f"cached_empty_dataset {request}")
         request_stable = {k: v for k, v in request.items() if k != "download_format"}
-        # the same request opened in another way can have other dimensions, so it needs
-        #   its own schema file. indexpath only says where cfgrib keeps its index
-        kwargs = {k: v for k, v in self.open_dataset_kwargs.items() if k != "indexpath"}
-        key = str((request_stable, self.open_dataset, kwargs, self.time_as_requested))
-        # functions and objects are printed with their address, new in every run
-        key = re.sub(r" at 0x\w+", "", key)
-        filename = hashlib.md5(key.encode("utf-8")).hexdigest() + ".zarr"
+        filename = (
+            hashlib.md5(str(request_stable).encode("utf-8")).hexdigest() + ".zarr"
+        )
         path = os.path.join(self.cache_folder, filename)
 
         if not os.path.isdir(self.cache_folder):
@@ -294,9 +256,6 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
                 )
         request_client_class = request_client_class or SUPPORTED_CLIENTS[client]
         request_chunker_class = SUPPORTED_CHUNKERS[chunker]
-        # time_dims is an option of cfgrib: the names of the dates in the data files
-        backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
-        time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
 
         request_client = request_client_class(client_kwargs)
         request_chunker = request_chunker_class(
@@ -311,22 +270,8 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             #   indexpath is a cfgrib option: other engines fail on it
             open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
-        # only with CDS can the date asked for be time + step. The user can still have the
-        #   two as they are in the data file: with time_dims, or merge_date_time=False,
-        #   that has the hours in step
-        time_as_requested = (
-            client == "cdsapi"
-            and open_dataset_kwargs["engine"] == "cfgrib"
-            and not time_dims
-            and request_chunker_kwargs.get("merge_date_time", True)
-        )
-        dataset_cacher = DatasetCacher(
-            request_client,
-            open_dataset,
-            open_dataset_kwargs=open_dataset_kwargs,
-            time_as_requested=time_as_requested,
-            **cache_kwargs,
-        )
+        open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
+        dataset_cacher = DatasetCacher(request_client, open_dataset, **cache_kwargs)
         LOGGER.info(request_chunker.get_request_dimensions())
 
         data_vars = {}

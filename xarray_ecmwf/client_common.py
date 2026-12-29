@@ -1,7 +1,5 @@
 import calendar
-import itertools
 import logging
-import re
 from typing import Any, ContextManager, Protocol
 
 import numpy as np
@@ -348,31 +346,3 @@ def build_time_chunk_requests(
         raise ValueError("request must contain either 'year' or 'date'")
 
     return time, time_chunk, time_chunk_requests
-
-
-def get_requested_dates(request: dict[str, Any]) -> pd.DatetimeIndex:
-    """Return the dates a request asks for: every day at every time.
-
-    Empty for a forecast, i.e. a request with a step or a leadtime, because there the
-    request says when the forecast started. Dates that can't be read are left out.
-    """
-    if any(key == "step" or key.startswith("leadtime") for key in request):
-        return pd.DatetimeIndex([])
-
-    # the request of a chunk has both lists and single values, e.g. "year": "2002"
-    def values(key: str) -> list[str]:
-        return [str(value) for value in np.atleast_1d(request.get(key, []))]
-
-    days: list[str] = []
-    if "year" in request:
-        for year, month, day in itertools.product(
-            *map(values, ["year", "month", "day"])
-        ):
-            days.append(f"{year}-{month}-{day}")
-    else:
-        # from the first to the last day, e.g. "2002-01-15/2002-01-17"
-        found = re.findall(r"\d{4}-?\d{2}-?\d{2}", "/".join(values("date")))
-        if found:
-            days = [str(day.date()) for day in pd.date_range(found[0], found[-1])]
-    dates = [f"{day} {time}" for day in days for time in values("time")]
-    return pd.to_datetime(dates, format="ISO8601", errors="coerce").dropna()
