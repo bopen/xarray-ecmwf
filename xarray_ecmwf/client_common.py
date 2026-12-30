@@ -330,8 +330,8 @@ def build_time_chunk_requests(
     list[tuple[int, dict[str, Any]]],
 ]:
     # the dates must be in order, as in the data files: force_end_date cuts the last ones
-    keys = {"year", "month", "day", "time"} & set(request)
-    request = request | {key: sorted(request[key]) for key in keys}
+    time_keys = {"year", "month", "day", "time"} & set(request)
+    request = request | {key: sorted(request[key]) for key in time_keys}
     if "year" in request:
         time, time_chunk, time_chunk_requests = build_chunk_ymd_requests(
             request, request_chunks
