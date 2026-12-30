@@ -99,50 +99,6 @@ SUPPORTED_REQUEST_DIMENSIONS = [
 ]
 
 
-def find_dates_in_file(
-    da: xr.DataArray,
-    time_dim: str,
-    requested_dates: np.typing.NDArray[np.datetime64],
-) -> np.typing.NDArray[np.datetime64]:
-    """Return the requested date of each value in the data file."""
-    size = da.sizes[time_dim]
-    position = np.full(size, -1)
-    if time_dim in da.coords:
-        # the file can have 06:00 when 00:00 was requested, e.g. in the ERA5 monthly
-        #   means of precipitation: it counts as the last date requested before it
-        dates = da[time_dim].values
-        position = np.searchsorted(requested_dates, dates, side="right") - 1
-    if -1 in position or len(set(position)) < size:
-        # the dates in the file don't tell which ones were requested
-        if size != len(requested_dates):
-            raise ValueError(
-                f"the {size} dates in the data file don't match the "
-                f"{len(requested_dates)} dates requested"
-            )
-        position = np.arange(size)
-    return requested_dates[position]
-
-
-def check_missing_dates(
-    dates_to_read: np.typing.NDArray[np.datetime64],
-    found_dates: np.typing.NDArray[np.datetime64],
-    is_first_chunk: bool,
-) -> None:
-    """Raise an error if the data file lacks some of the dates to read.
-
-    Not for the ones at the start of the first chunk: the dataset starts later.
-    """
-    missing = np.setdiff1d(dates_to_read, found_dates)
-    if is_first_chunk:
-        missing = missing[missing > found_dates.min()]
-    if missing.size > 0:
-        names = np.datetime_as_string(missing, unit="m")
-        raise ValueError(
-            "the data file lacks these dates, they may not be available yet: "
-            f"{np.array2string(names, threshold=10)}"
-        )
-
-
 @attrs.define(slots=False)
 class CdsapiRequestChunker:
     request: dict[str, Any]
@@ -338,7 +294,8 @@ class CdsapiRequestChunker:
                 else:
                     start = request_key.start - start_chunk
                 if request_key.stop is None:
-                    stop = None
+                    # not the end of the file, that can have dates after force_end_date
+                    stop = self.chunked_coords[dim].size - start_chunk
                 else:
                     stop = request_key.stop - start_chunk
                 selection[dim] = slice(start, stop, request_key.step)
@@ -378,38 +335,27 @@ class CdsapiRequestChunker:
         selection: dict[str, int | slice],
         indices: dict[str, int],
     ) -> xr.DataArray:
-        """Put each value under its own date, as the data file can lack some dates.
-
-        At the start of the first chunk they get NaN: the dataset starts later, so
-        they will never exist. Any other missing date is an error, if it is read.
-        """
+        """Put each value under its own date, as the data file can lack some dates."""
         if self.time_dim not in indices:
             return da
 
         if not self.merge_date_time:
             request = request | {"time": ["00:00"]}
-        # force_end_date doesn't cut the request, so these can be more than the chunk
         requested_dates = client_common.build_request_dates(request, self.time_sep)
-        found_dates = find_dates_in_file(da, self.time_dim, requested_dates)
-
-        time_chunk_index = indices[self.time_dim]
-        chunks = self.chunk_requests[self.time_dim]
-        start = chunks[time_chunk_index][0]
-        # a chunk ends where the next one starts
-        is_last = time_chunk_index + 1 == len(chunks)
-        stop = None if is_last else chunks[time_chunk_index + 1][0]
-        chunk_dates = self.chunked_coords[self.time_dim].values[start:stop]
-        check_missing_dates(
-            chunk_dates[selection[self.time_dim]],
+        found_dates = client_common.find_dates_in_file(
+            da, self.time_dim, requested_dates
+        )
+        client_common.check_missing_dates(
+            requested_dates[selection[self.time_dim]],
             found_dates,
-            is_first_chunk=time_chunk_index == 0,
+            is_first_chunk=indices[self.time_dim] == 0,
         )
         da = da.assign_coords({self.time_dim: found_dates})
-        return da.reindex({self.time_dim: chunk_dates})
+        return da.reindex({self.time_dim: requested_dates})
 
     def ensure_dimensions_values_order(self, da: xr.DataArray) -> xr.DataArray:
         for dim, dim_index in self.chunked_coords.items():
-            if dim in da.dims:
+            if dim in da.dims and dim != self.time_dim:
                 desired_order = [v for v in dim_index.values if v in da[dim]]
                 # Same-size only: skip dims when the chunk lacks some request labels.
                 if len(desired_order) != da.sizes[dim] or len(desired_order) == 0:
