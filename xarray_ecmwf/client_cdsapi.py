@@ -99,6 +99,50 @@ SUPPORTED_REQUEST_DIMENSIONS = [
 ]
 
 
+def find_dates_in_file(
+    da: xr.DataArray,
+    time_dim: str,
+    requested_dates: np.typing.NDArray[np.datetime64],
+) -> np.typing.NDArray[np.datetime64]:
+    """Return the requested date of each value in the data file."""
+    size = da.sizes[time_dim]
+    position = np.full(size, -1)
+    if time_dim in da.coords:
+        # the file can have 06:00 when 00:00 was requested, e.g. in the ERA5 monthly
+        #   means of precipitation: it counts as the last date requested before it
+        dates = da[time_dim].values
+        position = np.searchsorted(requested_dates, dates, side="right") - 1
+    if -1 in position or len(set(position)) < size:
+        # the dates in the file don't tell which ones were requested
+        if size != len(requested_dates):
+            raise ValueError(
+                f"the {size} dates in the data file don't match the "
+                f"{len(requested_dates)} dates requested"
+            )
+        position = np.arange(size)
+    return requested_dates[position]
+
+
+def check_missing_dates(
+    dates_to_read: np.typing.NDArray[np.datetime64],
+    found_dates: np.typing.NDArray[np.datetime64],
+    is_first_chunk: bool,
+) -> None:
+    """Raise an error if the data file lacks some of the dates to read.
+
+    Not for the ones at the start of the first chunk: the dataset starts later.
+    """
+    missing = np.setdiff1d(dates_to_read, found_dates)
+    if is_first_chunk:
+        missing = missing[missing > found_dates.min()]
+    if missing.size > 0:
+        names = np.datetime_as_string(missing, unit="m")
+        raise ValueError(
+            "the data file lacks these dates, they may not be available yet: "
+            f"{np.array2string(names, threshold=10)}"
+        )
+
+
 @attrs.define(slots=False)
 class CdsapiRequestChunker:
     request: dict[str, Any]
@@ -344,42 +388,20 @@ class CdsapiRequestChunker:
             request = request | {"time": ["00:00"]}
         # force_end_date doesn't cut the request, so these can be more than the chunk
         requested_dates = client_common.build_request_dates(request, self.time_sep)
-        size = da.sizes[self.time_dim]
-        position = np.full(size, -1)
-        if self.time_dim in da.coords:
-            # the file can have 06:00 when 00:00 was requested, e.g. in the ERA5 monthly
-            #   means of precipitation: it counts as the last date requested before it
-            dates = da[self.time_dim].values
-            position = np.searchsorted(requested_dates, dates, side="right") - 1
-        if -1 in position or len(set(position)) < size:
-            # the dates in the file don't tell which ones were requested
-            if size != len(requested_dates):
-                raise ValueError(
-                    f"the {size} dates in the data file don't match the "
-                    f"{len(requested_dates)} dates requested"
-                )
-            position = np.arange(size)
-        found_dates = requested_dates[position]
+        found_dates = find_dates_in_file(da, self.time_dim, requested_dates)
 
         time_chunk_index = indices[self.time_dim]
         chunks = self.chunk_requests[self.time_dim]
         start = chunks[time_chunk_index][0]
         # a chunk ends where the next one starts
-        stop = (
-            chunks[time_chunk_index + 1][0]
-            if time_chunk_index + 1 < len(chunks)
-            else None
-        )
+        is_last = time_chunk_index + 1 == len(chunks)
+        stop = None if is_last else chunks[time_chunk_index + 1][0]
         chunk_dates = self.chunked_coords[self.time_dim].values[start:stop]
-        missing = np.setdiff1d(chunk_dates[selection[self.time_dim]], found_dates)
-        if time_chunk_index == 0:
-            missing = missing[missing > found_dates.min()]
-        if missing.size > 0:
-            names = np.datetime_as_string(missing, unit="m")
-            raise ValueError(
-                "the data file lacks these dates, they may not be available yet: "
-                f"{np.array2string(names, threshold=10)}"
-            )
+        check_missing_dates(
+            chunk_dates[selection[self.time_dim]],
+            found_dates,
+            is_first_chunk=time_chunk_index == 0,
+        )
         da = da.assign_coords({self.time_dim: found_dates})
         return da.reindex({self.time_dim: chunk_dates})
 
