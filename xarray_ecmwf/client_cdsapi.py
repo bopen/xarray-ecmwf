@@ -343,23 +343,23 @@ class CdsapiRequestChunker:
         if not self.merge_date_time:
             request = request | {"time": ["00:00"]}
         # force_end_date doesn't cut the request, so these can be more than the chunk
-        requested = client_common.build_request_dates(request, self.time_sep)
+        requested_dates = client_common.build_request_dates(request, self.time_sep)
         size = da.sizes[self.time_dim]
         position = np.full(size, -1)
         if self.time_dim in da.coords:
             # the file can have 06:00 when 00:00 was requested, e.g. in the ERA5 monthly
             #   means of precipitation: it counts as the last date requested before it
             dates = da[self.time_dim].values
-            position = np.searchsorted(requested, dates, side="right") - 1
+            position = np.searchsorted(requested_dates, dates, side="right") - 1
         if -1 in position or len(set(position)) < size:
             # the dates in the file don't tell which ones were requested
-            if size != len(requested):
+            if size != len(requested_dates):
                 raise ValueError(
                     f"the {size} dates in the data file don't match the "
-                    f"{len(requested)} dates requested"
+                    f"{len(requested_dates)} dates requested"
                 )
             position = np.arange(size)
-        found = requested[position]
+        found = requested_dates[position]
 
         index = indices[self.time_dim]
         starts = [start for start, _ in self.chunk_requests[self.time_dim]] + [None]
