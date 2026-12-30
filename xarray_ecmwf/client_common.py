@@ -351,3 +351,11 @@ def build_time_chunk_requests(
         raise ValueError("request must contain either 'year' or 'date'")
 
     return time, time_chunk, time_chunk_requests
+
+
+def build_request_dates(
+    request: dict[str, Any], sep: str = "/"
+) -> np.typing.NDArray[np.datetime64]:
+    """Dates of the request of one chunk, that can have a string in place of a list."""
+    lists = {key: [v] if isinstance(v, str) else v for key, v in request.items()}
+    return build_time_chunk_requests(lists, {}, sep)[0]

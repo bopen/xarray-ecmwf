@@ -102,6 +102,15 @@ The option applies to requests that contain `year`. A request that uses `date` i
 
 The CDS request for a year still carries the original `month` list. The coordinate ends at the last timestamp that is not after `force_end_date`.
 
+## Missing dates
+
+CDS can return fewer dates than requested, with no error. When a request is split with `request_chunks`, or has `force_end_date`:
+
+- the dates missing at the start of the first request chunk are NaN, because the dataset starts later;
+- reading any other missing date is an error, e.g. a date that is not published yet. To leave it out of the dataset, use `force_end_date`, or end the `date` interval before it.
+
+With dask, select the dates before anything else: otherwise a whole request chunk can be read, with its missing dates too.
+
 ## `time_dims`
 
 The dates have the same name as in the data files: `time` in the GRIB files, `valid_time` in the NetCDF files of CDS. To have them in `valid_time` with GRIB files too, pass `time_dims`, an option of cfgrib, in `open_dataset_kwargs`:
