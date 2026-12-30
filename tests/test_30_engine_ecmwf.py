@@ -260,8 +260,9 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
     assert indexpaths == [indexpath]
 
 
-# when a request is split the dates are built from the request. They go in time, or in
-#   valid_time if the data file has only that, or if time_dims asks for it
+# when a request is split the dates are built from the request. If the user opens the files
+#   with a function, they go in time, or in valid_time if the data file has only that, or
+#   if time_dims asks for it
 @pytest.mark.parametrize(
     "names_in_the_files, open_dataset_kwargs, name",
     [
@@ -271,8 +272,6 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
         ({"t": ["valid_time"]}, {}, "valid_time"),
         # a forecast in a NetCDF of CDS: the dates asked for are when it starts
         ({"t": ["forecast_reference_time", "valid_time"]}, {}, "time"),
-        # the cache folder has the names of an earlier opening without time_dims
-        ({"t": ["time", "valid_time"]}, {"time_dims": ["valid_time"]}, "valid_time"),
         # cfgrib can't read the date of the file
         ({"t": []}, {"time_dims": ["valid_time"]}, "valid_time"),
         # two variables: the first one gives the name to both
@@ -553,3 +552,55 @@ def test_data_files_keep_reads_share_the_cached_file(tmp_path: Path) -> None:
     client = SlowClient({})
     paths = read_concurrently(tmp_path, "keep", client, [REQUEST] * 4)
     assert set(paths) == {os.path.realpath(tmp_path / "request.grib")}
+
+
+# ERA5 precipitation with the dates asked for, and as cfgrib opens the GRIB file by itself:
+#   it comes from forecasts that started 6 hours before
+STEP = np.timedelta64(6, "h")
+BY_VALID_TIME = GRIB.drop_vars("valid_time").rename(time="valid_time")
+BY_TIME = GRIB.drop_vars("valid_time").assign_coords(time=DATES - STEP, step=STEP)
+
+
+class FakeCfgrib(xr.backends.BackendEntrypoint):
+    def open_dataset(self, filename_or_obj: Any, **options: Any) -> xr.Dataset:
+        by_valid_time = "valid_time" in options.get("time_dims", [])
+        return BY_VALID_TIME if by_valid_time else BY_TIME
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        ({}, BY_VALID_TIME),
+        ({"request_chunks": {"day": 1}}, BY_VALID_TIME),
+        # the user chose how to open the file
+        ({"open_dataset_kwargs": {"time_dims": ["time", "step"]}}, BY_TIME),
+        ({"open_dataset_kwargs": {"engine": FakeCfgrib}}, BY_TIME),
+        # the same option as by default, but with a function that ignores it
+        (
+            {
+                "open_dataset": lambda path, **options: BY_TIME,
+                "open_dataset_kwargs": {"time_dims": ["valid_time"]},
+            },
+            BY_TIME,
+        ),
+    ],
+)
+def test_the_dates_go_in_valid_time(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    kwargs: dict[str, Any],
+    expected: xr.Dataset,
+) -> None:
+    monkeypatch.setitem(xr.backends.list_engines(), "cfgrib", FakeCfgrib())
+
+    # the default way leaves its schema file in the cache folder: not for the other ways
+    for way in [{}, kwargs]:
+        ds = xr.open_dataset(
+            REQUEST | {"date": ["2002-01-15/2002-01-16"], "time": ["00:00"]},
+            engine="ecmwf",
+            request_client_class=DummyClient,
+            cache_kwargs={"cache_folder": str(tmp_path)},
+            **way,
+        )
+
+    xr.testing.assert_equal(ds.coords, expected.coords)

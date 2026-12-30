@@ -19,14 +19,14 @@ def test_open_dataset() -> None:
     res = xr.open_dataset(REQUEST, engine="ecmwf")
 
     assert isinstance(res, xr.Dataset)
-    assert set(res.dims) == {"number", "time", "latitude", "longitude"}
+    assert set(res.dims) == {"number", "valid_time", "latitude", "longitude"}
     LOGGER.info(res)
 
 
 def test_compare_chunked_no_chunked() -> None:
     ds1 = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})
 
-    assert ds1.chunks["time"] == (2, 2, 2, 2)
+    assert ds1.chunks["valid_time"] == (2, 2, 2, 2)
 
     res1 = ds1.data_vars["t2m"].load()
 
@@ -37,7 +37,7 @@ def test_compare_chunked_no_chunked() -> None:
         chunks={},
     )
 
-    assert ds2.chunks["time"] == (4, 4)
+    assert ds2.chunks["valid_time"] == (4, 4)
 
     res2 = ds2.data_vars["t2m"].load()
 
@@ -53,11 +53,11 @@ def test_compare_chunked_no_chunked() -> None:
 
 def test_cds_era5_single_time() -> None:
     ds1 = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})
-    res1 = ds1.data_vars["t2m"].sel(time="2022-07-16T00:00").load()
+    res1 = ds1.data_vars["t2m"].sel(valid_time="2022-07-16T00:00").load()
     assert isinstance(res1, xr.DataArray)
 
     ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
-    res0 = ds0.data_vars["t2m"].sel(time="2022-07-16T00:00").load()
+    res0 = ds0.data_vars["t2m"].sel(valid_time="2022-07-16T00:00").load()
 
     assert (res0 - res1).shape == res0.shape
     assert (res0 == res1).all()
@@ -66,12 +66,12 @@ def test_cds_era5_single_time() -> None:
 def test_cds_era5_small_slice_time() -> None:
     ds1 = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})
     da1 = ds1.data_vars["t2m"]
-    res1 = da1.sel(time="2022-07-01").load()
+    res1 = da1.sel(valid_time="2022-07-01").load()
 
     assert isinstance(res1, xr.DataArray)
 
     ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
-    res0 = ds0.data_vars["t2m"].sel(time="2022-07-01").load()
+    res0 = ds0.data_vars["t2m"].sel(valid_time="2022-07-01").load()
 
     assert (res0 - res1).shape == res0.shape
     assert (res0 == res1).all()
@@ -81,7 +81,7 @@ def test_cds_era5_big_slice_time() -> None:
     ds = xr.open_dataset(REQUEST, engine="ecmwf", request_chunks={"day": 1}, chunks={})
     da = ds.data_vars["t2m"]
 
-    res = da.sel(time=slice("2022-07-01", "2022-07-18")).mean().compute()
+    res = da.sel(valid_time=slice("2022-07-01", "2022-07-18")).mean().compute()
 
     assert isinstance(res, xr.DataArray)
     assert res.size == 1
