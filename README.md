@@ -33,15 +33,15 @@ xarray-ecmwf is a Python library and [Xarray](https://docs.xarray.dev) backend w
 >>> ds = xr.open_dataset(request, engine="ecmwf")
 >>> ds
 <xarray.Dataset>
-Dimensions:     (time: 2, latitude: 721, longitude: 1440)
+Dimensions:     (valid_time: 2, latitude: 721, longitude: 1440)
 Coordinates:
     number      int64 ...
-  * time        (time) datetime64[ns] 2002-01-15 2002-01-15T12:00:00
+  * valid_time  (valid_time) datetime64[ns] 2002-01-15 2002-01-15T12:00:00
     surface     float64 ...
   * latitude    (latitude) float64 90.0 89.75 89.5 89.25 ... -89.5 -89.75 -90.0
   * longitude   (longitude) float64 0.0 0.25 0.5 0.75 ... 359.2 359.5 359.8
 Data variables:
-    t2m         (time, latitude, longitude) float32 ...
+    t2m         (valid_time, latitude, longitude) float32 ...
 Attributes:
     GRIB_edition:            1
     GRIB_centre:             ecmf
@@ -103,20 +103,25 @@ The CDS request for a year still carries the original `month` list. The coordina
 
 ## `time_dims`
 
-The dates have the same name as in the data files: `time` in the GRIB files, `valid_time` in the NetCDF files of CDS. To have them in `valid_time` with GRIB files too, pass `time_dims`, an option of cfgrib, in `open_dataset_kwargs`:
+The dates of the dataset are in `valid_time`: the date each value is for. For the hourly data of ERA5 and ERA5-Land these are the dates you ask for.
+
+The GRIB files also have `time`, when the forecast started, and `step`, how much later the value is. To have these two instead, pass `time_dims`, an option of cfgrib, in `open_dataset_kwargs`:
 
 ```python
 >>> ds = xr.open_dataset(
 ...     request,
 ...     engine="ecmwf",
-...     open_dataset_kwargs={"time_dims": ["valid_time"]},
+...     open_dataset_kwargs={"time_dims": ["time", "step"]},
 ... )  # doctest: +SKIP
 
 ```
 
-Don't use it for a forecast split with `request_chunks`: the dates you ask for are when the forecast starts, so they must stay in `time`.
+You need it for:
 
-The GRIB files of ERA5 precipitation have another date in `time`: for 15 January at 00:00 it is 14 January at 18:00, and `step` is 6 hours. For `reanalysis-era5-single-levels` and `reanalysis-era5-land` only, xarray-ecmwf puts the date you asked for in `time`, and there is no `step`. To have them as in the file, pass `"time_dims": ["time", "step"]` or your own `open_dataset` function, without `request_chunks`: a split request always has the dates you asked for.
+- forecasts: the one of 1 September and the one of 2 September both have a value for 3 September, and `valid_time` has room for only one of them;
+- datasets with the date you ask for in `time`, like the monthly means of ERA5-Land: the temperature of January 1950 has 1 January in `time` and 2 January in `valid_time`.
+
+If you pass your own `open_dataset` function or another `engine`, the dates have the names they get there.
 
 ## License
 

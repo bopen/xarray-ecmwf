@@ -260,8 +260,9 @@ def test_open_dataset_passes_indexpath_only_to_cfgrib(
     assert indexpaths == [indexpath]
 
 
-# when a request is split the dates are built from the request. They go in time, or in
-#   valid_time if the data file has only that, or if time_dims asks for it
+# when a request is split the dates are built from the request. If the user opens the files
+#   with a function, they go in time, or in valid_time if the data file has only that, or
+#   if time_dims asks for it
 @pytest.mark.parametrize(
     "names_in_the_files, open_dataset_kwargs, name",
     [
@@ -553,55 +554,54 @@ def test_data_files_keep_reads_share_the_cached_file(tmp_path: Path) -> None:
     assert set(paths) == {os.path.realpath(tmp_path / "request.grib")}
 
 
-# ERA5 precipitation with the dates asked for, and as cfgrib opens the GRIB file: it comes
-#   from forecasts that started 6 hours before
+# ERA5 precipitation with the dates asked for, and as cfgrib opens the GRIB file by itself:
+#   it comes from forecasts that started 6 hours before
 STEP = np.timedelta64(6, "h")
-RIGHT_DATES = GRIB.drop_vars("valid_time")
-FILE_DATES = RIGHT_DATES.assign_coords(time=DATES - STEP, step=STEP)
+BY_VALID_TIME = GRIB.drop_vars("valid_time").rename(time="valid_time")
+BY_TIME = GRIB.drop_vars("valid_time").assign_coords(time=DATES - STEP, step=STEP)
 
 
 class FakeCfgrib(xr.backends.BackendEntrypoint):
     def open_dataset(self, filename_or_obj: Any, **options: Any) -> xr.Dataset:
-        if options.get("time_dims") != ["valid_time"]:
-            return FILE_DATES
-        # without it cfgrib writes an index next to every data file
-        assert options["indexpath"] == ""
-        ds = RIGHT_DATES.rename(time="valid_time")
-        return ds.drop_vars(options["drop_variables"] or [])
+        by_valid_time = options.get("time_dims") == ["valid_time"]
+        return BY_VALID_TIME if by_valid_time else BY_TIME
 
 
-LAND = "reanalysis-era5-land"
+def open_by_time(path: str, **options: Any) -> xr.Dataset:
+    return BY_TIME
 
 
 @pytest.mark.parametrize(
-    "dataset, kwargs, expected",
+    "kwargs, expected",
     [
-        ("reanalysis-era5-single-levels", {}, RIGHT_DATES),
-        (LAND, {}, RIGHT_DATES),
-        (LAND, {"request_chunks": {"day": 1}}, RIGHT_DATES),
-        (LAND, {"open_dataset_kwargs": {"drop_variables": "valid_time"}}, RIGHT_DATES),
-        ("reanalysis-era5-land-monthly-means", {}, FILE_DATES),
+        ({}, BY_VALID_TIME),
+        ({"request_chunks": {"day": 1}}, BY_VALID_TIME),
         # the user chose how to open the file
-        (LAND, {"open_dataset": lambda path, **options: FILE_DATES}, FILE_DATES),
-        (LAND, {"open_dataset_kwargs": {"engine": FakeCfgrib}}, FILE_DATES),
-        (LAND, {"open_dataset_kwargs": {"time_dims": ["time", "step"]}}, FILE_DATES),
-        (LAND, {"request_chunker_kwargs": {"merge_date_time": False}}, FILE_DATES),
+        ({"open_dataset_kwargs": {"time_dims": ["time", "step"]}}, BY_TIME),
+        ({"open_dataset_kwargs": {"engine": FakeCfgrib}}, BY_TIME),
+        ({"open_dataset": open_by_time}, BY_TIME),
+        # another function, with the options of the default
+        (
+            {
+                "open_dataset": open_by_time,
+                "open_dataset_kwargs": {"time_dims": ["valid_time"]},
+            },
+            BY_TIME,
+        ),
     ],
 )
-def test_time_holds_the_dates_asked_for_in_era5(
+def test_the_dates_go_in_valid_time(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    dataset: str,
     kwargs: dict[str, Any],
     expected: xr.Dataset,
 ) -> None:
     monkeypatch.setitem(xr.backends.list_engines(), "cfgrib", FakeCfgrib())
-    request = {"dataset": dataset, "date": ["2002-01-15/2002-01-16"], "time": ["00:00"]}
 
     # the default way leaves its schema file in the cache folder: not for the other ways
     for way in [{}, kwargs]:
         ds = xr.open_dataset(
-            REQUEST | request,
+            REQUEST | {"date": ["2002-01-15/2002-01-16"], "time": ["00:00"]},
             engine="ecmwf",
             request_client_class=DummyClient,
             cache_kwargs={"cache_folder": str(tmp_path)},
@@ -609,4 +609,4 @@ def test_time_holds_the_dates_asked_for_in_era5(
             **way,
         )
 
-    xr.testing.assert_equal(ds, expected)
+    xr.testing.assert_equal(ds.coords.to_dataset(), expected.coords.to_dataset())

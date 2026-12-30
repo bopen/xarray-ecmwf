@@ -229,18 +229,6 @@ class DatasetCacher:
         yield xr.open_dataset(path, engine="zarr")
 
 
-# in the GRIB file of the ERA5 precipitation of 15 January at 00:00, time is 14 January at
-#   18:00, when the forecast started. The date you asked for is in valid_time
-DATES_IN_VALID_TIME = ["reanalysis-era5-single-levels", "reanalysis-era5-land"]
-
-
-def open_by_valid_time(path: str, **kwargs: Any) -> xr.Dataset:
-    # drop at the end: if the user drops valid_time, the dates must stay
-    drop_variables = kwargs.pop("drop_variables", [])
-    ds = xr.open_dataset(path, time_dims=["valid_time"], **kwargs)
-    return ds.rename(valid_time="time").drop_vars(drop_variables, errors="ignore")
-
-
 class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
     def open_dataset(  # type:ignore
         self,
@@ -267,7 +255,12 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
                 )
         request_client_class = request_client_class or SUPPORTED_CLIENTS[client]
         request_chunker_class = SUPPORTED_CHUNKERS[chunker]
-        # time_dims is an option of cfgrib: the names of the dates in the data files
+        # time_dims is an option of cfgrib: the names of the dates in the data files. By
+        #   default they go in valid_time. Other engines, or a function passed by the
+        #   user, may not have this option
+        engine = open_dataset_kwargs.get("engine", "cfgrib")
+        if open_dataset is xr.open_dataset and engine == "cfgrib":
+            open_dataset_kwargs = {"time_dims": ["valid_time"]} | open_dataset_kwargs
         backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
         time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
         # same name for the dates built from the request. None: look in the data file
@@ -278,15 +271,6 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
             filename_or_obj, request_chunks, **request_chunker_kwargs
         )
         open_dataset_kwargs = {"engine": "cfgrib", "chunks": {}} | open_dataset_kwargs
-        if (
-            filename_or_obj.get("dataset") in DATES_IN_VALID_TIME
-            # the user didn't choose how to open the file
-            and open_dataset is xr.open_dataset
-            and open_dataset_kwargs["engine"] == "cfgrib"
-            and not time_dims
-            and request_chunker_kwargs.get("merge_date_time") is not False
-        ):
-            open_dataset = open_by_valid_time
         if (
             open_dataset_kwargs["engine"] == "cfgrib"
             and cache_kwargs.get("data_files", "delete") != "keep"
