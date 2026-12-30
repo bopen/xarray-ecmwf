@@ -361,14 +361,18 @@ class CdsapiRequestChunker:
             position = np.arange(size)
         found_dates = requested_dates[position]
 
-        index = indices[self.time_dim]
+        time_chunk_index = indices[self.time_dim]
         chunks = self.chunk_requests[self.time_dim]
-        start = chunks[index][0]
+        start = chunks[time_chunk_index][0]
         # a chunk ends where the next one starts
-        stop = chunks[index + 1][0] if index + 1 < len(chunks) else None
+        stop = (
+            chunks[time_chunk_index + 1][0]
+            if time_chunk_index + 1 < len(chunks)
+            else None
+        )
         chunk_dates = self.chunked_coords[self.time_dim].values[start:stop]
         missing = np.setdiff1d(chunk_dates[selection[self.time_dim]], found_dates)
-        if index == 0:
+        if time_chunk_index == 0:
             missing = missing[missing > found_dates.min()]
         if missing.size > 0:
             names = np.datetime_as_string(missing, unit="m")
