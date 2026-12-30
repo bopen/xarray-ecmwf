@@ -15,9 +15,17 @@ REQUEST = {
     "time": ["0", "12"],
 }
 
+# a forecast has more than one value for the same date: valid_time has room for only one
+TIME_AND_STEP = {"time_dims": ["time", "step"]}
+
 
 def test_open_dataset() -> None:
-    res = xr.open_dataset(REQUEST, engine="ecmwf", client="ecmwf-opendata")
+    res = xr.open_dataset(
+        REQUEST,
+        engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
+        client="ecmwf-opendata",
+    )
 
     assert isinstance(res, xr.Dataset)
     assert set(res.dims) == {"time", "step", "latitude", "longitude"}
@@ -31,6 +39,7 @@ def test_compare_chunked_no_chunked_values() -> None:
     ds1 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         request_chunks={"step": 1},
         chunks={},
@@ -40,6 +49,7 @@ def test_compare_chunked_no_chunked_values() -> None:
     ds2 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         chunks={},
     )
@@ -53,6 +63,7 @@ def test_cds_era5_single_time() -> None:
     ds = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         chunks={},
         request_chunks={"step": 1},
@@ -74,6 +85,7 @@ def test_cds_era5_small_slice_time() -> None:
     ds = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         chunks={},
         request_chunks={"step": 1},
@@ -96,6 +108,7 @@ def test_cds_era5_small_step() -> None:
     ds = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         chunks={},
         request_chunks={"step": 1},
@@ -117,6 +130,7 @@ def test_cds_era5_small_slice_step() -> None:
     ds = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         chunks={},
         request_chunks={"step": 1},
@@ -139,6 +153,7 @@ def test_compare_chunked_no_chunked() -> None:
     ds1 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         request_chunks={"step": 1},
         chunks={},
@@ -148,6 +163,7 @@ def test_compare_chunked_no_chunked() -> None:
     ds2 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         client="ecmwf-opendata",
         chunks={},
     )

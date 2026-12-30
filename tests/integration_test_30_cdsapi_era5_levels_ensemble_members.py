@@ -23,7 +23,7 @@ def test_open_dataset() -> None:
     assert set(res.dims) == {
         "number",
         "isobaricInhPa",
-        "time",
+        "valid_time",
         "latitude",
         "longitude",
     }
@@ -46,7 +46,7 @@ def test_compare_chunked_no_chunked() -> None:
         chunks={},
     )
 
-    assert ds2.chunks["time"] == (2, 2, 2, 2)
+    assert ds2.chunks["valid_time"] == (2, 2, 2, 2)
 
     res2 = ds2.data_vars["t"].load()
 
@@ -57,7 +57,7 @@ def test_compare_chunked_no_chunked() -> None:
         chunks={},
     )
 
-    assert ds3.chunks["time"] == (4, 4)
+    assert ds3.chunks["valid_time"] == (4, 4)
 
     res3 = ds3.data_vars["t"].load()
 
@@ -85,7 +85,7 @@ def test_cds_era5_single_time() -> None:
         request_chunks={"day": 1, "pressure_level": 1},
         chunks={},
     )
-    res1 = ds1.data_vars["t"].sel(time="2022-07-16T00:00")
+    res1 = ds1.data_vars["t"].sel(valid_time="2022-07-16T00:00")
 
     assert isinstance(res1, xr.DataArray)
 
@@ -95,14 +95,14 @@ def test_cds_era5_single_time() -> None:
         request_chunks={"day": 1, "pressure_level": 2},
         chunks={},
     )
-    res2 = ds2.data_vars["t"].sel(time="2022-07-16T00:00")
+    res2 = ds2.data_vars["t"].sel(valid_time="2022-07-16T00:00")
 
     ds0 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
         chunks={},
     )
-    res0 = ds0.data_vars["t"].sel(time="2022-07-16T00:00")
+    res0 = ds0.data_vars["t"].sel(valid_time="2022-07-16T00:00")
 
     assert (res1 - res0).shape == res0.shape
     assert (res1 == res0).all()
@@ -120,7 +120,7 @@ def test_cds_era5_small_slice_time() -> None:
     )
     da1 = ds1.data_vars["t"]
 
-    res1 = da1.sel(time="2022-07-16").load()
+    res1 = da1.sel(valid_time="2022-07-16").load()
 
     assert isinstance(res1, xr.DataArray)
 
@@ -130,7 +130,7 @@ def test_cds_era5_small_slice_time() -> None:
         request_chunks={"day": 1, "pressure_level": 1},
         chunks={},
     )
-    res0 = ds0.data_vars["t"].sel(time="2022-07-16").load()
+    res0 = ds0.data_vars["t"].sel(valid_time="2022-07-16").load()
 
     assert (res1 - res0).shape == res0.shape
     assert (res1 == res0).all()
@@ -145,7 +145,7 @@ def test_cds_era5_big_slice_time() -> None:
     )
     da = ds.data_vars["t"]
 
-    res = da.sel(time=slice("2022-07-16", "2022-07-16")).mean().compute()
+    res = da.sel(valid_time=slice("2022-07-16", "2022-07-16")).mean().compute()
 
     assert isinstance(res, xr.DataArray)
     assert res.size == 1

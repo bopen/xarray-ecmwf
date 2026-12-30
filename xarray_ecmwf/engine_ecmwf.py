@@ -2,7 +2,6 @@ import contextlib
 import errno
 import functools
 import glob
-import hashlib
 import logging
 import os
 import shutil
@@ -11,6 +10,7 @@ import uuid
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
 import attrs
+import dask.base
 import numpy as np
 import xarray as xr
 
@@ -206,9 +206,8 @@ class DatasetCacher:
     def cached_empty_dataset(self, request: dict[str, Any]) -> Iterator[xr.Dataset]:
         LOGGER.info(f"cached_empty_dataset {request}")
         request_stable = {k: v for k, v in request.items() if k != "download_format"}
-        filename = (
-            hashlib.md5(str(request_stable).encode("utf-8")).hexdigest() + ".zarr"
-        )
+        # the same request, opened in another way, can have other coordinates
+        filename = dask.base.tokenize(request_stable, self.open_dataset) + ".zarr"
         path = os.path.join(self.cache_folder, filename)
 
         if not os.path.isdir(self.cache_folder):
@@ -256,7 +255,16 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
                 )
         request_client_class = request_client_class or SUPPORTED_CLIENTS[client]
         request_chunker_class = SUPPORTED_CHUNKERS[chunker]
-        # time_dims is an option of cfgrib: the names of the dates in the data files
+        open_dataset_kwargs = {"engine": "cfgrib", "chunks": {}} | open_dataset_kwargs
+        # time_dims and indexpath are options of cfgrib: other engines fail on them
+        if open_dataset_kwargs["engine"] == "cfgrib":
+            # time_dims gives the names of the dates in the data files: by default they
+            #   go in valid_time. A function passed by the user may not have this option
+            if open_dataset is xr.open_dataset:
+                open_dataset_kwargs.setdefault("time_dims", ["valid_time"])
+            # no cfgrib index for a new delete or refresh copy: keep reads write one
+            if cache_kwargs.get("data_files", "delete") != "keep":
+                open_dataset_kwargs["indexpath"] = ""
         backend_kwargs = open_dataset_kwargs.get("backend_kwargs") or {}
         time_dims = (open_dataset_kwargs | backend_kwargs).get("time_dims", [])
         # same name for the dates built from the request. None: look in the data file
@@ -266,14 +274,6 @@ class ECMWFBackendEntrypoint(xr.backends.BackendEntrypoint):
         request_chunker = request_chunker_class(
             filename_or_obj, request_chunks, **request_chunker_kwargs
         )
-        open_dataset_kwargs = {"engine": "cfgrib", "chunks": {}} | open_dataset_kwargs
-        if (
-            open_dataset_kwargs["engine"] == "cfgrib"
-            and cache_kwargs.get("data_files", "delete") != "keep"
-        ):
-            # no cfgrib index for a new delete or refresh copy: keep reads write one.
-            #   indexpath is a cfgrib option: other engines fail on it
-            open_dataset_kwargs = open_dataset_kwargs | {"indexpath": ""}
 
         open_dataset = functools.partial(open_dataset, **open_dataset_kwargs)
         dataset_cacher = DatasetCacher(request_client, open_dataset, **cache_kwargs)

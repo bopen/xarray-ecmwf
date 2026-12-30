@@ -17,11 +17,15 @@ REQUEST = {
     "leadtime_hour": ["36", "72"],
 }
 
+# a forecast has more than one value for the same date: valid_time has room for only one
+TIME_AND_STEP = {"time_dims": ["time", "step"]}
+
 
 def test_open_dataset() -> None:
     res = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
     )
@@ -44,6 +48,7 @@ def test_compare_chunked_no_chunked() -> None:
     ds1 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
     )
@@ -55,6 +60,7 @@ def test_compare_chunked_no_chunked() -> None:
     ds2 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         request_chunks={"leadtime_hour": 1, "month": 1},
         chunks={},
     )
@@ -66,6 +72,7 @@ def test_compare_chunked_no_chunked() -> None:
     ds0 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         chunks={},
     )
     res0 = ds0.data_vars["t2m"].load()
@@ -81,6 +88,7 @@ def test_cds_seasonal_single_time() -> None:
     ds1 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
     )
@@ -92,6 +100,7 @@ def test_cds_seasonal_single_time() -> None:
     ds0 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         chunks={},
     )
     res0 = ds0.data_vars["t2m"].sel(time="2023-08-01T00:00").load()
@@ -104,6 +113,7 @@ def test_cds_seasonal_small_slice_time() -> None:
     ds1 = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
     )
@@ -112,7 +122,9 @@ def test_cds_seasonal_small_slice_time() -> None:
 
     assert isinstance(res1, xr.DataArray)
 
-    ds0 = xr.open_dataset(REQUEST, engine="ecmwf", chunks={})
+    ds0 = xr.open_dataset(
+        REQUEST, engine="ecmwf", open_dataset_kwargs=TIME_AND_STEP, chunks={}
+    )
     res0 = ds0.data_vars["t2m"].sel(time="2023-08-01").load()
 
     assert (res0 - res1).shape == res0.shape
@@ -123,6 +135,7 @@ def test_cds_seasonal_small_slice_time_and_step() -> None:
     ds = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
     )
@@ -137,6 +150,7 @@ def test_cds_seasonal_big_slice_time() -> None:
     ds = xr.open_dataset(
         REQUEST,
         engine="ecmwf",
+        open_dataset_kwargs=TIME_AND_STEP,
         request_chunks={"leadtime_hour": 1, "day": 1},
         chunks={},
     )
