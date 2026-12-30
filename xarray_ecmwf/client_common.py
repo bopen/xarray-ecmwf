@@ -359,3 +359,44 @@ def build_request_dates(
     """Dates of the request of one chunk, that can have a string in place of a list."""
     lists = {key: [v] if isinstance(v, str) else v for key, v in request.items()}
     return build_time_chunk_requests(lists, {}, sep)[0]
+
+
+def find_dates_in_file(
+    da: xr.DataArray,
+    time_dim: str,
+    requested_dates: np.typing.NDArray[np.datetime64],
+) -> np.typing.NDArray[np.datetime64]:
+    """Return the requested date of each value in the data file."""
+    size = da.sizes[time_dim]
+    if time_dim in da.coords:
+        # the file can have 06:00 when 00:00 was requested, e.g. in the ERA5 monthly
+        #   means of precipitation: it counts as the last date requested before it
+        position = np.searchsorted(requested_dates, da[time_dim], side="right") - 1
+        if -1 not in position and len(set(position)) == size:
+            return requested_dates[position]
+    # the dates in the file don't tell which ones were requested
+    if size != len(requested_dates):
+        raise ValueError(
+            f"the {size} dates in the data file don't match the "
+            f"{len(requested_dates)} dates requested"
+        )
+    return requested_dates
+
+
+def check_missing_dates(
+    dates_to_read: np.typing.NDArray[np.datetime64],
+    found_dates: np.typing.NDArray[np.datetime64],
+    is_first_chunk: bool,
+) -> None:
+    """Raise an error if the data file lacks some of the dates to read.
+
+    Those at the start of the first chunk stay NaN: the dataset starts later.
+    """
+    missing = np.setdiff1d(dates_to_read, found_dates)
+    if is_first_chunk:
+        missing = missing[missing > found_dates.min()]
+    if missing.size > 0:
+        raise ValueError(
+            "the data file lacks these dates, they may not be available yet: "
+            f"{np.array2string(missing.astype('datetime64[m]'), threshold=10)}"
+        )

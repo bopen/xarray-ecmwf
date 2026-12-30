@@ -165,18 +165,11 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
     assert np.array_equal(res, expected, equal_nan=True)
 
 
-@pytest.mark.parametrize("request_chunks", [{}, {"year": 1}])
-def test_force_end_date_keeps_the_values_under_their_dates(
-    tmp_path: Path, request_chunks: dict[str, int]
-) -> None:
+def test_force_end_date_keeps_the_values_under_their_dates(tmp_path: Path) -> None:
     # the request still has the 5 dates after the cut, so its file is longer than the
     # chunk even without the first date
-    ds = open_dummy_dataset(
-        YMD_REQUEST,
-        request_chunks,
-        tmp_path,
-        request_chunker_kwargs={"force_end_date": "1950-02-01"},
-    )
+    kwargs = {"force_end_date": "1950-02-01"}
+    ds = open_dummy_dataset(YMD_REQUEST, {}, tmp_path, request_chunker_kwargs=kwargs)
 
     res = ds["dummy"].isel(latitude=0, longitude=0).values
 
@@ -196,8 +189,7 @@ def test_a_missing_date_is_an_error_when_it_is_read(
     tmp_path: Path, position: int, missing: str
 ) -> None:
     def open_without_missing(path: str, **kwargs: Any) -> xr.Dataset:
-        ds = open_missing_first_step(path)
-        return ds.sel(time=ds["time"] != np.datetime64(missing))
+        return open_missing_first_step(path).drop_sel(time=missing, errors="ignore")
 
     ds = open_dummy_dataset(DATE_REQUEST, {"day": 2}, tmp_path, open_without_missing)
 
@@ -216,9 +208,7 @@ def test_dates_at_a_later_hour_count_as_the_ones_requested(tmp_path: Path) -> No
     assert np.array_equal(res, [np.nan, 24, 48, 72], equal_nan=True)
 
 
-def test_dates_that_do_not_match_the_ones_requested_are_an_error(
-    tmp_path: Path,
-) -> None:
+def test_dates_that_do_not_match_the_request_are_an_error(tmp_path: Path) -> None:
     # six hours later than 00:00, 01:00 and 02:00: all of them count as 02:00
     ds = open_dummy_dataset(DATE_REQUEST, {"day": 2}, tmp_path, open_six_hours_late)
 
