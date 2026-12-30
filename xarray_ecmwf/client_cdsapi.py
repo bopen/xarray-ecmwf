@@ -359,23 +359,23 @@ class CdsapiRequestChunker:
                     f"{len(requested_dates)} dates requested"
                 )
             position = np.arange(size)
-        found = requested_dates[position]
+        found_dates = requested_dates[position]
 
         index = indices[self.time_dim]
         starts = [start for start, _ in self.chunk_requests[self.time_dim]] + [None]
         chunk_dates = self.chunked_coords[self.time_dim].values[
             starts[index] : starts[index + 1]
         ]
-        missing = np.setdiff1d(chunk_dates[selection[self.time_dim]], found)
+        missing = np.setdiff1d(chunk_dates[selection[self.time_dim]], found_dates)
         if index == 0:
-            missing = missing[missing > found.min()]
+            missing = missing[missing > found_dates.min()]
         if missing.size > 0:
             names = np.datetime_as_string(missing, unit="m")
             raise ValueError(
                 "the data file lacks these dates, they may not be available yet: "
                 f"{np.array2string(names, threshold=10)}"
             )
-        da = da.assign_coords({self.time_dim: found})
+        da = da.assign_coords({self.time_dim: found_dates})
         return da.reindex({self.time_dim: chunk_dates})
 
     def ensure_dimensions_values_order(self, da: xr.DataArray) -> xr.DataArray:
