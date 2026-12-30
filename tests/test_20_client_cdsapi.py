@@ -183,6 +183,37 @@ def test_force_end_date_keeps_the_values_under_their_dates(
     assert np.array_equal(res, [np.nan, 1, 2, 24, 25, 26, 744], equal_nan=True)
 
 
+@pytest.mark.parametrize("force_end_date", ["1950-02-02T02:00", "1950-12-31"])
+def test_force_end_date_that_cuts_nothing_keeps_a_single_chunk(
+    tmp_path: Path, force_end_date: str
+) -> None:
+    ds = open_dummy_dataset(
+        YMD_REQUEST,
+        {},
+        tmp_path,
+        request_chunker_kwargs={"force_end_date": force_end_date},
+    )
+
+    # there is one request, and each chunk downloads its data file again
+    assert ds.chunksizes["time"] == (12,)
+
+
+@pytest.mark.parametrize("request_chunks", [{}, {"day": 2}, {"day": 40}])
+def test_force_end_date_changes_nothing_in_a_date_request(
+    tmp_path: Path, request_chunks: dict[str, int]
+) -> None:
+    expected = open_dummy_dataset(DATE_REQUEST, request_chunks, tmp_path)
+
+    ds = open_dummy_dataset(
+        DATE_REQUEST,
+        request_chunks,
+        tmp_path,
+        request_chunker_kwargs={"force_end_date": "1950-01-02"},
+    )
+
+    xr.testing.assert_identical(ds, expected)
+
+
 @pytest.mark.parametrize(
     "position, missing",
     [
