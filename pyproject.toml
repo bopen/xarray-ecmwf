@@ -48,7 +48,7 @@ branch = true
 
 [tool.deptry.per_rule_ignores]
 DEP001 = ["cartopy", "matplotlib"]
-DEP002 = ["cfgrib", "dask", "zarr"]
+DEP002 = ["cfgrib", "zarr"]
 
 [tool.mypy]
 strict = true

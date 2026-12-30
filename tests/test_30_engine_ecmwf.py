@@ -563,12 +563,8 @@ BY_TIME = GRIB.drop_vars("valid_time").assign_coords(time=DATES - STEP, step=STE
 
 class FakeCfgrib(xr.backends.BackendEntrypoint):
     def open_dataset(self, filename_or_obj: Any, **options: Any) -> xr.Dataset:
-        by_valid_time = options.get("time_dims") == ["valid_time"]
+        by_valid_time = "valid_time" in options.get("time_dims", [])
         return BY_VALID_TIME if by_valid_time else BY_TIME
-
-
-def open_by_time(path: str, **options: Any) -> xr.Dataset:
-    return BY_TIME
 
 
 @pytest.mark.parametrize(
@@ -579,11 +575,10 @@ def open_by_time(path: str, **options: Any) -> xr.Dataset:
         # the user chose how to open the file
         ({"open_dataset_kwargs": {"time_dims": ["time", "step"]}}, BY_TIME),
         ({"open_dataset_kwargs": {"engine": FakeCfgrib}}, BY_TIME),
-        ({"open_dataset": open_by_time}, BY_TIME),
-        # another function, with the options of the default
+        # the same option as by default, but with a function that ignores it
         (
             {
-                "open_dataset": open_by_time,
+                "open_dataset": lambda path, **options: BY_TIME,
                 "open_dataset_kwargs": {"time_dims": ["valid_time"]},
             },
             BY_TIME,
@@ -605,8 +600,7 @@ def test_the_dates_go_in_valid_time(
             engine="ecmwf",
             request_client_class=DummyClient,
             cache_kwargs={"cache_folder": str(tmp_path)},
-            chunks={},
             **way,
         )
 
-    xr.testing.assert_equal(ds.coords.to_dataset(), expected.coords.to_dataset())
+    xr.testing.assert_equal(ds.coords, expected.coords)
