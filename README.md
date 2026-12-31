@@ -97,13 +97,13 @@ For a request built from `year`, `month`, `day`, and `time`, the time coordinate
 ... )
 ```
 
-The option applies to requests that contain `year`. A request that uses `date` is left unchanged.
+The option applies only to these requests, because the combinations of the lists can go past the date you want to stop at. A request that uses `date` is left unchanged: it is an interval, so you can end it where you want.
 
 The CDS request for a year still carries the original `month` list. The coordinate ends at the last timestamp that is not after `force_end_date`.
 
 ## Missing dates
 
-CDS can return fewer dates than requested, with no error. When a request is split with `request_chunks`, or has `force_end_date`:
+CDS can return fewer dates than requested, with no error. When a request is split with `request_chunks`, or is made of `year`, `month`, `day` and `time` lists and has `force_end_date`:
 
 - the dates missing at the start of the first request chunk are NaN, because the dataset starts later;
 - reading any other missing date is an error, e.g. a date that is not published yet. To leave it out of the dataset, use `force_end_date`, or end the `date` interval before it.
