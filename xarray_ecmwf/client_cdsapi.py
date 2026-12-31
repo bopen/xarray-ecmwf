@@ -336,22 +336,26 @@ class CdsapiRequestChunker:
         indices: dict[str, int],
     ) -> xr.DataArray:
         """Put each value under its own date, as the data file can lack some dates."""
-        if self.time_dim not in indices:
+        dim = self.time_dim
+        if dim not in indices:
             return da
-
         if not self.merge_date_time:
             request = request | {"time": ["00:00"]}
-        requested_dates = client_common.build_request_dates(request, self.time_sep)
-        found_dates = client_common.find_dates_in_file(
-            da, self.time_dim, requested_dates
-        )
-        client_common.check_missing_dates(
-            requested_dates[selection[self.time_dim]],
-            found_dates,
-            is_first_chunk=indices[self.time_dim] == 0,
-        )
-        da = da.assign_coords({self.time_dim: found_dates})
-        return da.reindex({self.time_dim: requested_dates})
+        lists = {k: [v] if isinstance(v, str) else v for k, v in request.items()}
+        dates = client_common.build_time_chunk_requests(lists, {}, self.time_sep)[0]
+        if da.sizes[dim] == len(dates):
+            return da.sortby(dim)  # no date is missing
+        # the file can have 06:00 when 00:00 was requested: use the last date before it
+        position = np.searchsorted(dates, da.indexes[dim], side="right") - 1
+        if -1 in position:
+            raise ValueError("the data file has dates before the ones requested")
+        found = dates[position]
+        missing = np.setdiff1d(dates[selection[dim]], found)
+        if indices[dim] == 0:
+            missing = missing[missing > found.min()]  # NaN if the dataset starts later
+        if missing.size > 0:
+            raise ValueError(f"the file lacks {missing.size} dates, from {missing[0]}")
+        return da.assign_coords({dim: found}).reindex({dim: dates})
 
     def ensure_dimensions_values_order(self, da: xr.DataArray) -> xr.DataArray:
         for dim, dim_index in self.chunked_coords.items():
