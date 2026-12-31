@@ -208,12 +208,10 @@ def test_dates_at_a_later_hour_count_as_the_ones_requested(tmp_path: Path) -> No
     assert np.array_equal(res, [np.nan, 24, 48, 72], equal_nan=True)
 
 
-def test_wrong_dates_in_a_complete_file_are_a_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    # as the time of ERA5-Land: in each file the first date is before the ones requested
+def test_a_complete_file_is_read_in_the_order_of_its_dates(tmp_path: Path) -> None:
+    # the dates are not the ones requested, as the time of ERA5-Land, and not sorted
     def open_one_day_early(path: str, **kwargs: Any) -> xr.Dataset:
-        ds = open_missing_first_step(path)
+        ds = open_missing_first_step(path).isel(time=slice(None, None, -1))
         return ds.assign_coords(time=ds["time"] - np.timedelta64(1, "D"))
 
     request = DATE_REQUEST | {"time": ["01:00"]}
@@ -222,14 +220,13 @@ def test_wrong_dates_in_a_complete_file_are_a_warning(
     res = ds["dummy"].isel(latitude=0, longitude=0).values
 
     assert np.array_equal(res, [1, 25, 49, 73])
-    assert {record.levelno for record in caplog.records} == {logging.WARNING}
 
 
 def test_dates_that_do_not_match_the_request_are_an_error(tmp_path: Path) -> None:
     # six hours later than 00:00, 01:00 and 02:00: all of them count as 02:00
     ds = open_dummy_dataset(DATE_REQUEST, {"day": 2}, tmp_path, open_six_hours_late)
 
-    with pytest.raises(ValueError, match="don't match"):
+    with pytest.raises(ValueError, match="lacks"):
         ds["dummy"].load()
 
 
