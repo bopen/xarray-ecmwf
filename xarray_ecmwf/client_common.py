@@ -380,6 +380,7 @@ def find_dates_in_file(
             f"the {size} dates in the data file don't match the "
             f"{len(requested_dates)} dates requested"
         )
+    LOGGER.warning("can't use the dates in the data file: its values are read in order")
     return requested_dates
 
 
