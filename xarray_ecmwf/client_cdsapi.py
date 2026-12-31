@@ -103,7 +103,6 @@ SUPPORTED_REQUEST_DIMENSIONS = [
 class CdsapiRequestChunker:
     request: dict[str, Any]
     request_chunks: dict[str, Any]
-    merge_date_time: bool = True
     time_sep: str = "/"
     force_end_date: str | None = None
 
@@ -163,15 +162,12 @@ class CdsapiRequestChunker:
                 or isinstance(self.request.get("month"), list)
                 or isinstance(self.request.get("day"), list)
             ):
-                override_time = {}
-                if self.merge_date_time is False:
-                    override_time["time"] = ["00:00"]
                 (
                     time,
                     time_chunk,
                     time_chunk_requests,
                 ) = client_common.build_time_chunk_requests(
-                    self.request | override_time,
+                    self.request,
                     self.request_chunks,
                     self.time_sep,
                     force_end_date=self.force_end_date,
@@ -292,7 +288,8 @@ class CdsapiRequestChunker:
                 else:
                     start = request_key.start - start_chunk
                 if request_key.stop is None:
-                    stop = None
+                    # not the end of the file, that can have dates after force_end_date
+                    stop = self.chunked_coords[dim].size - start_chunk
                 else:
                     stop = request_key.stop - start_chunk
                 selection[dim] = slice(start, stop, request_key.step)
@@ -325,26 +322,38 @@ class CdsapiRequestChunker:
                 dims.append(dim)
         return da.expand_dims(dims, axis=axis)
 
-    def pad_short_first_time_chunk(
-        self, da: xr.DataArray, indices: dict[str, int]
+    def match_values_by_date(
+        self,
+        da: xr.DataArray,
+        request: dict[str, Any],
+        selection: dict[str, int | slice],
+        indices: dict[str, int],
     ) -> xr.DataArray:
-        # horrible workaround for the crazy CDS / MARS convention to return
-        # a short request at the start of a dataset (at least on ERA5 and ERA5 Land)
-        if self.time_dim in indices and indices[self.time_dim] == 0:
-            time_chunk = self.chunks[self.time_dim]
-            if not isinstance(time_chunk, int):
-                time_chunk = time_chunk[0]
-            missing = time_chunk - da.sizes[self.time_dim]
-            if missing > 0:
-                # pad before selecting, as the selection refers to the full chunk
-                da = da.pad({self.time_dim: (missing, 0)})
-        return da
+        """Put each value under its own date, as the data file can lack some dates."""
+        dim = self.time_dim
+        if dim not in indices:
+            return da
+        lists = {k: [v] if isinstance(v, str) else v for k, v in request.items()}
+        dates = client_common.build_time_chunk_requests(lists, {}, self.time_sep)[0]
+        if da.sizes[dim] == len(dates):
+            return da.sortby(dim)  # no date is missing
+        # the file can have 06:00 when 00:00 was requested: use the last date before it
+        position = np.searchsorted(dates, da.indexes[dim], side="right") - 1
+        if -1 in position:
+            raise ValueError("the data file has dates before the ones requested")
+        found = dates[position]
+        missing = np.setdiff1d(dates[selection[dim]], found)
+        if indices[dim] == 0:
+            missing = missing[missing > found.min()]  # NaN if the dataset starts later
+        if missing.size > 0:
+            raise ValueError(f"the file lacks {missing.size} dates, from {missing[0]}")
+        return da.assign_coords({dim: found}).reindex({dim: dates})
 
     def ensure_dimensions_values_order(self, da: xr.DataArray) -> xr.DataArray:
         for dim, dim_index in self.chunked_coords.items():
-            if dim in da.dims:
+            if dim in da.dims and dim != self.time_dim:
                 desired_order = [v for v in dim_index.values if v in da[dim]]
-                # Same-size only: skip padded dims when the chunk lacks some request labels (e.g. time).
+                # Same-size only: skip dims when the chunk lacks some request labels.
                 if len(desired_order) != da.sizes[dim] or len(desired_order) == 0:
                     continue
                 da = da.reindex({dim: desired_order})
@@ -360,6 +369,6 @@ class CdsapiRequestChunker:
             da = list(ds.data_vars.values())[0]
             da = self.ensure_dims_order(da)
             da = self.add_missing_dims_from_schema(da)
-            da = self.pad_short_first_time_chunk(da, indices)
+            da = self.match_values_by_date(da, field_request, selection, indices)
             da = self.ensure_dimensions_values_order(da)
             return da.isel(selection).values

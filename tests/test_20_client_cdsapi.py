@@ -90,6 +90,12 @@ def open_missing_first_step(path: str, **kwargs: Any) -> xr.Dataset:
     )
 
 
+# as the ERA5 monthly means of precipitation, that have 06:00 in place of 00:00
+def open_six_hours_late(path: str, **kwargs: Any) -> xr.Dataset:
+    ds = open_missing_first_step(path)
+    return ds.assign_coords(time=ds["time"] + np.timedelta64(6, "h"))
+
+
 EXPERIMENTS = ["ssp1-2.6", "ssp3-7.0"]
 
 
@@ -104,6 +110,7 @@ def open_dummy_dataset(
     request_chunks: dict[str, int],
     cache_folder: Path,
     open_dataset: Any = open_missing_first_step,
+    **kwargs: Any,
 ) -> xr.Dataset:
     return xr.open_dataset(
         request,
@@ -114,6 +121,7 @@ def open_dummy_dataset(
         # keep the data files: a test reads the requests they hold
         cache_kwargs={"cache_folder": str(cache_folder), "data_files": "keep"},
         chunks={},
+        **kwargs,
     )
 
 
@@ -155,6 +163,71 @@ def test_month_chunked_read_returns_requested_steps(tmp_path: Path) -> None:
     # 1950-02-01 is 744 hours after 1950-01-01
     expected = [np.nan, 1, 2, 24, 25, 26, 744, 745, 746, 768, 769, 770]
     assert np.array_equal(res, expected, equal_nan=True)
+
+
+def test_force_end_date_keeps_the_values_under_their_dates(tmp_path: Path) -> None:
+    # the request still has the 5 dates after the cut, so its file is longer than the
+    # chunk even without the first date
+    kwargs = {"force_end_date": "1950-02-01"}
+    ds = open_dummy_dataset(YMD_REQUEST, {}, tmp_path, request_chunker_kwargs=kwargs)
+
+    res = ds["dummy"].isel(latitude=0, longitude=0).values
+
+    assert np.array_equal(res, [np.nan, 1, 2, 24, 25, 26, 744], equal_nan=True)
+
+
+@pytest.mark.parametrize(
+    "position, missing",
+    [
+        (3, "1950-01-02T00:00"),  # in the middle of the first chunk
+        (5, "1950-01-02T02:00"),  # at the end of the first chunk
+        (6, "1950-01-03T00:00"),  # at the start of the second chunk
+        (11, "1950-01-04T02:00"),  # at the end of the second chunk
+    ],
+)
+def test_a_missing_date_is_an_error_when_it_is_read(
+    tmp_path: Path, position: int, missing: str
+) -> None:
+    def open_without_missing(path: str, **kwargs: Any) -> xr.Dataset:
+        return open_missing_first_step(path).drop_sel(time=missing, errors="ignore")
+
+    ds = open_dummy_dataset(DATE_REQUEST, {"day": 2}, tmp_path, open_without_missing)
+
+    before = ds["dummy"].isel(time=position - 1, latitude=0, longitude=0)
+    assert before.values == EXPECTED[position - 1]
+    with pytest.raises(ValueError, match=missing):
+        ds["dummy"].isel(time=position, latitude=0, longitude=0).load()
+
+
+def test_dates_at_a_later_hour_count_as_the_ones_requested(tmp_path: Path) -> None:
+    request = DATE_REQUEST | {"time": ["00:00"]}
+    ds = open_dummy_dataset(request, {"day": 2}, tmp_path, open_six_hours_late)
+
+    res = ds["dummy"].isel(latitude=0, longitude=0).values
+
+    assert np.array_equal(res, [np.nan, 24, 48, 72], equal_nan=True)
+
+
+def test_a_complete_file_is_read_in_the_order_of_its_dates(tmp_path: Path) -> None:
+    # the dates are not the ones requested, as the time of ERA5-Land, and not sorted
+    def open_one_day_early(path: str, **kwargs: Any) -> xr.Dataset:
+        ds = open_missing_first_step(path).isel(time=slice(None, None, -1))
+        return ds.assign_coords(time=ds["time"] - np.timedelta64(1, "D"))
+
+    request = DATE_REQUEST | {"time": ["01:00"]}
+    ds = open_dummy_dataset(request, {"day": 2}, tmp_path, open_one_day_early)
+
+    res = ds["dummy"].isel(latitude=0, longitude=0).values
+
+    assert np.array_equal(res, [1, 25, 49, 73])
+
+
+def test_dates_that_do_not_match_the_request_are_an_error(tmp_path: Path) -> None:
+    # six hours later than 00:00, 01:00 and 02:00: all of them count as 02:00
+    ds = open_dummy_dataset(DATE_REQUEST, {"day": 2}, tmp_path, open_six_hours_late)
+
+    with pytest.raises(ValueError, match="lacks"):
+        ds["dummy"].load()
 
 
 def test_submit_adds_grib_format_only_when_unset(
