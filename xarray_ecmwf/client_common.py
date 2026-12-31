@@ -374,7 +374,7 @@ def find_dates_in_file(
         position = np.searchsorted(requested_dates, da[time_dim], side="right") - 1
         if -1 not in position and len(set(position)) == size:
             return requested_dates[position]
-    # the dates in the file don't tell which ones were requested
+    # the dates don't tell which ones were requested: go in order, if none is missing
     if size != len(requested_dates):
         raise ValueError(
             f"the {size} dates in the data file don't match the "
