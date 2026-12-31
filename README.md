@@ -29,6 +29,7 @@ xarray-ecmwf is a Python library and [Xarray](https://docs.xarray.dev) backend w
 ...     "month": ["01"],
 ...     "day": ["15"],
 ...     "time": ["00:00", "12:00"],
+...     "download_format": "unarchived",
 ... }
 >>> ds = xr.open_dataset(request, engine="ecmwf")
 >>> ds
