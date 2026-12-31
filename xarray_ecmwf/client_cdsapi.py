@@ -103,7 +103,6 @@ SUPPORTED_REQUEST_DIMENSIONS = [
 class CdsapiRequestChunker:
     request: dict[str, Any]
     request_chunks: dict[str, Any]
-    merge_date_time: bool = True
     time_sep: str = "/"
     force_end_date: str | None = None
 
@@ -163,15 +162,12 @@ class CdsapiRequestChunker:
                 or isinstance(self.request.get("month"), list)
                 or isinstance(self.request.get("day"), list)
             ):
-                override_time = {}
-                if self.merge_date_time is False:
-                    override_time["time"] = ["00:00"]
                 (
                     time,
                     time_chunk,
                     time_chunk_requests,
                 ) = client_common.build_time_chunk_requests(
-                    self.request | override_time,
+                    self.request,
                     self.request_chunks,
                     self.time_sep,
                     force_end_date=self.force_end_date,
@@ -339,8 +335,6 @@ class CdsapiRequestChunker:
         dim = self.time_dim
         if dim not in indices:
             return da
-        if not self.merge_date_time:
-            request = request | {"time": ["00:00"]}
         lists = {k: [v] if isinstance(v, str) else v for k, v in request.items()}
         dates = client_common.build_time_chunk_requests(lists, {}, self.time_sep)[0]
         if da.sizes[dim] == len(dates):
